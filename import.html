@@ -20,11 +20,15 @@
             <strong>使用说明：</strong><br>
             1. 准备好您的 Excel 文件，并另存为 CSV 格式。<br>
             2. 确保 CSV 文件的列头为：id, type, question, options, answer。<br>
-            3. 点击下方按钮选择您的 CSV 文件，下方文本框将自动生成代码。<br>
-            4. 全选并复制生成的内容，粘贴替换掉 `database.js` 文件的全部内容。
+            3. 填好题库名，点击下方按钮选择 CSV 文件，下方文本框将自动生成代码。<br>
+            4. 全选复制，保存成 <code>database.&lt;名&gt;.js</code> 放进项目根目录并推送——
+               新题库会自动出现在下拉框里，不需要改任何 js 配置。
         </div>
+        <label for="bankName" style="display:block;margin-bottom:6px;font-weight:bold;">题库名（显示在页面下拉框）</label>
+        <input type="text" id="bankName" value="新题库" placeholder="例如：新法规专项 · 320题"
+               style="width:100%;box-sizing:border-box;padding:8px;margin-bottom:16px;border:1px solid #ccc;border-radius:4px;font-size:15px;">
         <input type="file" id="csvFile" accept=".csv">
-        <textarea id="output" readonly placeholder="这里将生成 database.js 的内容..."></textarea>
+        <textarea id="output" readonly placeholder="这里将生成题库文件的内容..."></textarea>
     </div>
 
     <script>
@@ -56,8 +60,9 @@
                         };
                     });
                     
-                    // 生成最终要粘贴到 database.js 的代码
-                    const fileContent = `const questionBank = ${JSON.stringify(processedData, null, 2)};`;
+                    // 生成题库文件内容：带上 questionBankName，放进根目录即可被自动注册
+                    const bankName = (document.getElementById('bankName').value || '新题库').trim();
+                    const fileContent = `const questionBankName = ${JSON.stringify(bankName)};\nconst questionBank = ${JSON.stringify(processedData, null, 2)};`;
 
                     // 将代码显示在文本框中
                     document.getElementById('output').value = fileContent;

@@ -11,6 +11,7 @@
     <meta http-equiv="Expires" content="0" />
 
     <link rel="stylesheet" href="style.css?v=2.1">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
 </head>
 <body>
 
@@ -84,8 +85,16 @@
     </div>
 
     <script src="database.js?v=2.8"></script>
-    <script src="banks.js?v=4"></script>
-    <script src="script.js?v=5.0"></script>
+    <script src="banks.js?v=4f60d0f256"></script>
+    <script>
+        // 题库自动发现的可选项（一般不用动）：
+        //   GitHub Pages 会自动识别仓库，无需配置；其他静态托管想让页面自己发现新题库时，
+        //   取消下一行注释并填上仓库即可（仓库需公开）。
+        // const QB_BANK_REPO = "用户名/仓库名";
+        // 完全不想让页面联网发现题库时，取消下一行注释。
+        // const QB_BANK_DISCOVER = false;
+    </script>
+    <script src="script.js?v=5.1"></script>
 
 </body>
 </html>

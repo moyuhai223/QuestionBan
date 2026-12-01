@@ -804,7 +804,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    if (bankSelect) {
+    // 下拉框渲染与「缺名字题库预取」都做成可重入的：运行期发现新题库后要能重渲染，
+    // 不用刷新页面。
+    const renderBankOptions = () => {
+        if (!bankSelect) return;
+        bankSelect.textContent = '';
         bankList.forEach(b => {
             const opt = document.createElement('option');
             opt.value = b.id;
@@ -812,12 +816,16 @@ document.addEventListener('DOMContentLoaded', () => {
             bankSelect.appendChild(opt);
         });
         bankSelect.value = currentBankId;
-        bankSelect.addEventListener('change', () => loadBank(bankSelect.value));
-        // 仅对「缺名字」的旧式题库做预取取名；自动生成的 banks.js 已带 name，首屏不再多发请求
+    };
+
+    const prefetchBankNames = () => {
+        if (!bankSelect) return;
+        // 仅对「缺名字」的题库做预取；自动生成的 banks.js 已带 name，首屏不再多发请求
         bankList.filter(b => !b.name && !bankCache[b.id]).forEach(async (b) => {
             try {
                 const got = await fetchBank(b);
                 bankCache[b.id] = got;
+                b.name = got.name;              // 记回元数据，下次重渲染不必再取
                 const o = [...bankSelect.options].find(x => x.value === b.id);
                 if (o) o.textContent = got.name;
             } catch (e) {
@@ -825,7 +833,88 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (o) o.textContent = b.id;
             }
         });
+    };
+
+    if (bankSelect) {
+        renderBankOptions();
+        bankSelect.addEventListener('change', () => loadBank(bankSelect.value));
+        prefetchBankNames();
     }
+
+    // --- 运行期题库发现 ---
+    // 静态托管没有构建步骤，新丢进目录的 database*.js 不会自动进 banks.js。
+    // 正常情况由 GitHub Actions 重建注册表；这里再兜一层：CI 没开、还没跑完、
+    // 或者换了托管，页面自己把漏掉的题库文件找出来补进下拉框。
+    //
+    // 数据来源：
+    //   * GitHub Pages：由域名与路径推出 owner/repo，读 GitHub Contents API 的根目录列表
+    //   * 其他托管：在 index.html 里写 const QB_BANK_REPO = "owner/repo" 即可启用
+    //   * 不想联网：写 const QB_BANK_DISCOVER = false
+    // 任何一步失败都静默返回——发现不了只是维持 banks.js 的现状，不影响已有题库。
+    const discoverRepo = () => {
+        if (typeof QB_BANK_DISCOVER !== 'undefined' && !QB_BANK_DISCOVER) return '';
+        if (typeof QB_BANK_REPO === 'string' && QB_BANK_REPO.indexOf('/') > 0) return QB_BANK_REPO.trim();
+        const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
+        if (!m) return '';
+        const seg = location.pathname.match(/^\/([^/]+)/);
+        return m[1] + '/' + (seg ? seg[1] : m[1] + '.github.io');
+    };
+
+    // 与 tools/build_banks.py 的推导规则保持一致：database.<id>.js 取 <id>，非法字符剔除
+    const bankIdFromFile = (file) => {
+        const stem = file.replace(/\.js$/i, '');
+        const raw = stem.indexOf('database.') === 0 ? stem.slice('database.'.length) : stem;
+        return raw.replace(/[^0-9A-Za-z_-]/g, '') || 'default';
+    };
+
+    const discoverBanks = async () => {
+        const repo = discoverRepo();
+        if (!repo) return;
+        // GitHub API 未认证限流 60 次/小时：5 分钟内查过且没发现新题库就不再重复请求。
+        // 只缓存「没发现」这一结果——真发现了新题库就不缓存，下次刷新还能再查一遍。
+        const cacheKey = 'qb_disc_v1__' + repo;
+        try {
+            const hit = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
+            if (hit && hit.n === 0 && Date.now() - hit.t < 300000) return;
+        } catch (e) { /* 隐私模式下 sessionStorage 可能不可用，忽略 */ }
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 8000);
+        let list;
+        try {
+            const res = await fetch('https://api.github.com/repos/' + repo + '/contents', {
+                headers: { 'Accept': 'application/vnd.github+json' },
+                signal: ctrl.signal
+            });
+            if (!res.ok) return;                // 403 限流 / 404 私有库，都当没发现
+            list = await res.json();
+        } catch (e) {
+            return;                             // 断网、超时、CORS 一律静默
+        } finally {
+            clearTimeout(timer);
+        }
+        if (!Array.isArray(list)) return;
+
+        const knownFile = new Set(bankList.map(b => b.file));
+        const knownId = new Set(bankList.map(b => b.id));
+        const extra = [];
+        list.forEach(x => {
+            if (!x || x.type !== 'file' || !/^database.*\.js$/i.test(x.name)) return;
+            if (knownFile.has(x.name)) return;
+            const id = bankIdFromFile(x.name);
+            if (knownId.has(id)) return;
+            knownId.add(id);
+            extra.push({ id: id, file: x.name, name: '' });
+        });
+        if (!extra.length) {
+            try { sessionStorage.setItem(cacheKey, JSON.stringify({ t: Date.now(), n: 0 })); } catch (e) {}
+            return;
+        }
+
+        extra.forEach(b => bankList.push(b));
+        renderBankOptions();
+        prefetchBankNames();                    // 名字靠已有的预取逻辑补齐
+        console.info('[题库发现] 补入 ' + extra.length + ' 个未注册题库：' + extra.map(b => b.file).join(', '));
+    };
 
     // --- 初始化 ---
     const debouncedSearch = debounce(performSearch, 300);
@@ -836,4 +925,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 载入起始题库（默认库走内存，记忆的非默认库则 fetch），并显示当前题库信息
     loadBank(currentBankId);
+
+    // 运行期发现放在最后，不阻塞首屏；失败也无所谓
+    discoverBanks().catch(() => {});
 });

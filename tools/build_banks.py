@@ -5,8 +5,9 @@ build_banks.py —— 扫描仓库根目录的 database*.js，自动生成题库
 
 设计目标：新增题库不用改任何配置文件。
     1) 把 database.<任意名>.js 丢进仓库根目录（文件里写好 questionBankName 即可）
-    2) 重新部署（update.sh / deploy.sh 会自动调用本脚本）
-    本地也可以直接跑：python3 tools/build_banks.py
+    2) 推送到 GitHub —— Actions（.github/workflows/rebuild-banks.yml）会自动重建并提交
+    自建服务器：update.sh / deploy.sh 会自动调用本脚本
+    本地也可以直接跑：python3 tools/build_banks.py [--stamp-index]
 
 元数据写在题库文件自己的头部（"文件即配置"，不用维护第二份清单）：
     const questionBankName = "安全生产月 · 882题";   # 必填，下拉框显示名
@@ -18,7 +19,8 @@ build_banks.py —— 扫描仓库根目录的 database*.js，自动生成题库
     （id 是错题本的 localStorage 分键，改动会让该题库的历史错题失效）
   * 默认题库 = 文件名为 database.js 的那个（index.html 用 <script> 直接载入，首屏免等待）
   * 内容不是合法 JSON 数组的文件会被跳过并告警，不会写进 banks.js
-  * 同一个 id 被多个文件声明时，保留 database.js 那个，其余跳过并告警
+  * 同一个 id 被多个文件声明时：默认库优先，其次「文件名与 id 一致」的优先，
+    其余跳过并告警（避免复制文件时忘了改 questionBankId，让副本把正牌题库顶掉）
 """
 import argparse
 import hashlib
@@ -33,11 +35,34 @@ DEFAULT_ORDER = 999
 RE_NAME = re.compile(r'questionBankName\s*=\s*["\']([^"\']+)["\']')
 RE_ID = re.compile(r'questionBankId\s*=\s*["\']([^"\']+)["\']')
 RE_ORDER = re.compile(r'questionBankOrder\s*=\s*(\d+)')
+RE_BANKS_VER = re.compile(r'(banks\.js\?v=)[0-9A-Za-z_.-]+')
 
 
 def read_text(path):
     with io.open(path, encoding='utf-8') as f:
         return f.read()
+
+
+def stamp_index(index_path, ver):
+    """把 index.html 里 banks.js?v=xxx 换成内容指纹，返回是否改动。
+
+    换行符原样保留（newline=''），避免在 Windows 上把 CRLF 洗成 LF 造成整文件 diff。
+    """
+    with io.open(index_path, encoding='utf-8', newline='') as f:
+        text = f.read()
+    new = RE_BANKS_VER.sub(lambda m: m.group(1) + ver, text)
+    if new == text:
+        return False
+    with io.open(index_path, 'w', encoding='utf-8', newline='') as f:
+        f.write(new)
+    return True
+
+
+def bank_id_from_file(base):
+    """由文件名推导 id：database.<id>.js → <id>，非法字符剔除。"""
+    stem = base[:-3] if base.endswith('.js') else base
+    derived = stem[len('database.'):] if stem.startswith('database.') else stem
+    return re.sub(r'[^0-9A-Za-z_-]', '', derived) or 'default'
 
 
 def parse_bank(path):
@@ -54,9 +79,7 @@ def parse_bank(path):
         raise ValueError('题目数组为空')
 
     base = os.path.basename(path)
-    stem = base[:-3] if base.endswith('.js') else base        # database.396.bak
-    derived = stem[len('database.'):] if stem.startswith('database.') else stem
-    derived = re.sub(r'[^0-9A-Za-z_-]', '', derived) or 'default'
+    derived = bank_id_from_file(base)
 
     m_id = RE_ID.search(text)
     bank_id = (m_id.group(1).strip() if m_id else derived) or derived
@@ -75,7 +98,7 @@ def parse_bank(path):
     return entry, hashlib.md5(text.encode('utf-8')).hexdigest()
 
 
-def build(src_dir, out_path, quiet=False):
+def build(src_dir, out_path, quiet=False, stamp=False, index_path=None):
     def log(msg):
         if not quiet:
             print(msg)
@@ -103,22 +126,26 @@ def build(src_dir, out_path, quiet=False):
         log('✖ 没有任何可用的题库文件')
         return 1
 
-    # 同 id 冲突：优先保留 database.js（默认库），其余跳过
+    # 同 id 冲突的取舍：默认库优先；其次「文件名与 id 一致」的优先。
+    # 后者是为了避免复制文件时忘了改 questionBankId，导致随便一个副本把正牌题库顶掉。
+    def rank(e):
+        return (1 if e['file'] == 'database.js' else 0,
+                1 if bank_id_from_file(e['file']) == e['id'] else 0)
+
     seen = {}
     deduped = []
     for e in entries:
-        if e['id'] in seen:
-            keep = seen[e['id']]
-            if e['file'] == 'database.js' and keep['file'] != 'database.js':
-                deduped.remove(keep)
-                deduped.append(e)
-                seen[e['id']] = e
-                log('⚠ id "%s" 重复：改用 %s，跳过 %s' % (e['id'], e['file'], keep['file']))
-            else:
-                log('⚠ id "%s" 重复：保留 %s，跳过 %s' % (e['id'], keep['file'], e['file']))
+        if e['id'] not in seen:
+            seen[e['id']] = e
+            deduped.append(e)
             continue
-        seen[e['id']] = e
-        deduped.append(e)
+        keep = seen[e['id']]
+        if rank(e) > rank(keep):
+            deduped[deduped.index(keep)] = e
+            seen[e['id']] = e
+            log('⚠ id "%s" 重复：改用 %s，跳过 %s' % (e['id'], e['file'], keep['file']))
+        else:
+            log('⚠ id "%s" 重复：保留 %s，跳过 %s' % (e['id'], keep['file'], e['file']))
     entries = deduped
 
     entries.sort(key=lambda e: (e['order'], e['name']))
@@ -160,6 +187,16 @@ def build(src_dir, out_path, quiet=False):
         log('    %-22s %-26s %4d 题%s' % (e['id'], e['file'], e['count'], mark))
     if skipped:
         log('  跳过 %d 个文件' % len(skipped))
+
+    if stamp:
+        idx = index_path or os.path.join(src_dir, 'index.html')
+        if os.path.isfile(idx):
+            if stamp_index(idx, ver):
+                log('✔ 已更新 index.html 的 banks.js 版本号 → %s' % ver)
+            else:
+                log('  index.html 的 banks.js 版本号已是 %s，无需改动' % ver)
+        else:
+            log('⚠ 未找到 %s，跳过版本号更新' % idx)
     return 0
 
 
@@ -169,10 +206,13 @@ def main():
     ap = argparse.ArgumentParser(description='扫描 database*.js 并生成 banks.js')
     ap.add_argument('--src', default=root, help='题库所在目录（默认仓库根目录）')
     ap.add_argument('--out', default=None, help='输出路径（默认 <src>/banks.js）')
+    ap.add_argument('--stamp-index', action='store_true',
+                    help='同时把 index.html 里 banks.js?v= 换成内容指纹，避免浏览器缓存旧注册表')
+    ap.add_argument('--index', default=None, help='index.html 路径（默认 <src>/index.html）')
     ap.add_argument('--quiet', action='store_true')
     args = ap.parse_args()
     out = args.out or os.path.join(args.src, 'banks.js')
-    sys.exit(build(args.src, out, args.quiet))
+    sys.exit(build(args.src, out, args.quiet, args.stamp_index, args.index))
 
 
 if __name__ == '__main__':

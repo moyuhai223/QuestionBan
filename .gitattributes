@@ -1,2 +1,4 @@
 # Shell 脚本强制 LF，避免在 Windows 上被转成 CRLF 导致服务器 bash 报错
 *.sh text eol=lf
+# 构建脚本同理：带 shebang，将来直接执行时 CRLF 会让内核找不到解释器
+*.py text eol=lf

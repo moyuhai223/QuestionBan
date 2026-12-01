@@ -57,7 +57,7 @@ rm -rf "$DEST/tess"        # 旧版离线模型目录已弃用，清掉省空间
 # 自动重建题库注册表：扫描 database*.js，把题库名/题数写进 banks.js。
 # 新增题库只要把 database.<名>.js 放进仓库，重新部署即可，无需手改任何配置。
 if command -v python3 >/dev/null 2>&1; then
-    python3 "$SRC/tools/build_banks.py" --src "$DEST" --out "$DEST/banks.js" \
+    python3 "$SRC/tools/build_banks.py" --src "$DEST" --out "$DEST/banks.js" --stamp-index \
         || echo "    ⚠ 题库注册表重建失败，沿用仓库内已有的 banks.js"
 else
     echo "    ⚠ 未找到 python3，跳过题库注册表重建（沿用仓库内已有的 banks.js）"

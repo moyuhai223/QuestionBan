@@ -1,0 +1,56 @@
+name: 重建题库注册表
+
+# 只要根目录新增/修改了 database*.js，就自动重建 banks.js 并提交回仓库。
+# 这样 GitHub Pages 这种「没有构建步骤」的静态托管也能做到：
+#   把 database.<名>.js 丢进仓库 → 推送 → 下拉框里自动出现，全程不用改任何 js。
+#
+# 注意 paths 里故意不含 banks.js / index.html：
+# 本工作流自己提交的这两个文件不会再次触发，因此不会形成循环。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'database*.js'
+      - 'tools/build_banks.py'
+      - '.github/workflows/rebuild-banks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rebuild-banks
+  cancel-in-progress: true
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出分支
+        uses: actions/checkout@v4
+        with:
+          # 默认是 detached HEAD，不指定分支会 push 失败
+          ref: ${{ github.ref_name }}
+
+      - name: 准备 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 重建 banks.js 并更新缓存版本号
+        run: python tools/build_banks.py --stamp-index
+
+      - name: 有变化则提交
+        run: |
+          set -e
+          if git diff --quiet -- banks.js index.html; then
+            echo "✔ banks.js 无变化，无需提交"
+            exit 0
+          fi
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add banks.js index.html
+          git commit -m 'chore: 自动重建题库注册表 banks.js'
+          git push
+          echo "✔ 已提交并推送"

@@ -12,6 +12,12 @@
         button { font-size: 16px; padding: 10px 20px; margin: 15px 0; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; transition: background-color 0.3s; }
         button:hover { background-color: #0056b3; }
         label { font-weight: bold; margin-bottom: 5px; }
+        .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .toolbar label { margin-bottom: 0; }
+        .toolbar input { flex: 0 1 320px; min-width: 160px; padding: 9px 12px; font-size: 15px; border: 1px solid #ccc; border-radius: 4px; }
+        .toolbar button { margin: 0; }
+        .report { margin: 10px 0 0; padding: 10px 14px; max-height: 28vh; overflow: auto; font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; background: #e8f7ee; border: 1px solid #b7e2c8; border-radius: 6px; color: #14663a; }
+        .report.bad { background: #fdf2f2; border-color: #f0c2c2; color: #8b2020; }
     </style>
 </head>
 <body>
@@ -32,78 +38,188 @@ A. 第十九次,9月1日 B. 第二十九次,9月1日...
             <textarea id="outputJs" readonly placeholder="转换后的JS代码将出现在这里..."></textarea>
         </div>
     </div>
-    <button id="convertButton">第二步：点击开始转换</button>
+    <div class="toolbar">
+        <label for="bankName">题库名（显示在页面上方下拉框）：</label>
+        <input type="text" id="bankName" value="新题库" placeholder="例如：新法规专项 · 320题">
+        <button id="convertButton">第二步：点击开始转换</button>
+    </div>
+    <pre id="report" class="report" hidden></pre>
 
     <script>
+        // ---- 解析规则 ----
+        // 题号：1. / 1、/ 1) / 1）  —— 半角全角都认
+        const NUM_HEAD = String.raw`\d{1,3}\s*[、．.)）]\s*`;
+        // 选项分隔符：. 、 : ： ) ）—— 之前只认 . 和全角．，导致 "A、xxx" 整行丢失
+        const OPT_SEP = String.raw`[.．、:：)）]`;
+        // 选项字母只到 H（超过 8 个选项的题极少，放宽反而误伤正文）
+        const OPT_HEAD_RE = new RegExp(String.raw`^[A-Ha-h]\s*` + OPT_SEP);
+        // 同一行里多个选项的切分：不要求选项之间有空格，
+        // 否则 "B. 0-1.6MPaC.0-2.5MPa" 这种粘行切不开（这正是 id=192 的成因）
+        const OPT_SPLIT_RE = new RegExp(String.raw`\s*(?=[A-Ha-h]\s*` + OPT_SEP + String.raw`\s*\S)`);
+        // 答案：答案 / 正确答案 / 参考答案 / 【答案】 / 答案解析（含"答案及解析"）
+        // 注意用分组而不是字符类——旧写法 [答案|【答案解析】] 是字符集合，语义完全不对
+        const ANSWER_RE = /^(?:参考|正确)?(?:答案解析|【答案解析】|【答案】|答案)(?:及解析)?\s*[:：]\s*([A-Ha-h√×✓✗]+)/;
+        // 判断题行尾标记：（√）(√)（×）(×)
+        const TF_RE = new RegExp(String.raw`^(` + NUM_HEAD + String.raw`)(.+?)\s*[（(]\s*([√×✓✗])\s*[)）]\s*$`);
+
+        const normAnswer = (s) => s.replace(/✓/g, '√').replace(/✗/g, '×').toUpperCase();
+
+        const LETTERS = 'ABCDEFGH';
+        const isConsecutive = (ls) =>
+            ls.length > 1 && ls.every((l, i) => l === LETTERS[LETTERS.indexOf(ls[0]) + i]);
+
+        // 统一成 "A. 正文"：源文档里 A、/ A：/ A) / A 空格 都能收口成一种格式
+        const normalizeOption = (s) => {
+            const t = String(s).trim().replace(/[。；;]\s*$/, '');   // 去掉行尾多余的句号/分号
+            const m = t.match(/^([A-Ha-h])\s*[.．、:：)）]\s*(.*)$/);
+            if (m) return m[1].toUpperCase() + '. ' + m[2].trim();
+            const m2 = t.match(/^([A-Ha-h])\s+(.*)$/);        // "C 每季度" 这种只隔空格的
+            if (m2) return m2[1].toUpperCase() + '. ' + m2[2].trim();
+            return t;
+        };
+
+        // 一行里可能有多个选项。先按显式分隔符切；切不开时再试「字母 + 空格」这种 PDF 常见写法，
+        // 但只有切出来的字母严格连续才采纳 —— 否则会把「使用 ABC 干粉」这类正文误切成选项。
+        // 宽松切分：字母后接空格再接正文（"C 每季度"），是否采纳由字母是否连续决定
+        const LOOSE_SPLIT_RE = /\s+(?=[A-H]\s*[\u4e00-\u9fa5A-Za-z0-9（(])/;
+
+        const splitOptions = (line) => {
+            const out = [];
+            line.split(OPT_SPLIT_RE).filter(Boolean).forEach(seg => {
+                const loose = seg.split(LOOSE_SPLIT_RE).filter(Boolean);
+                const letters = loose.map(p => p.trim().charAt(0).toUpperCase());
+                if (loose.length > 1 && letters.every(l => LETTERS.includes(l)) && isConsecutive(letters)) {
+                    out.push(...loose);
+                } else {
+                    out.push(seg);
+                }
+            });
+            return out.map(normalizeOption);
+        };
+
+        // 转换后自检：把「转换器能识别、但结果不可用」的题目列出来，
+        // 避免像这次一样，坏数据要等到用户刷题时才发现选项字母跳号
+        const validate = (questions) => {
+            const problems = [];
+            questions.forEach(q => {
+                const tag = '#' + q.id + ' ';
+                if (!q.answer) problems.push(tag + '没有识别到答案');
+                if (q.type === '判断题') {
+                    if (!['√', '×'].includes(q.answer)) problems.push(tag + '判断题答案异常：' + q.answer);
+                    return;
+                }
+                if (!q.options.length) { problems.push(tag + '没有识别到选项'); return; }
+                const letters = q.options.map(o => o.trim().charAt(0).toUpperCase());
+                const expect = letters.map((_, i) => String.fromCharCode(65 + i)).join('');
+                if (letters.join('') !== expect) {
+                    problems.push(tag + '选项字母不连续：' + letters.join('') + '（应为 ' + expect + '）');
+                }
+                [...q.answer].forEach(c => {
+                    if (!letters.includes(c)) problems.push(tag + '答案 ' + c + ' 不在选项里');
+                });
+                if (q.type === '多选题' && q.answer.length < 2) problems.push(tag + '多选题只有一个答案');
+            });
+            return problems;
+        };
+
         document.getElementById('convertButton').addEventListener('click', () => {
             const rawText = document.getElementById('rawText').value;
             const lines = rawText.split(/\r?\n/);
 
-            let questions = [];
+            const questions = [];
             let currentQuestion = null;
             let idCounter = 1;
+
+            const flush = () => { if (currentQuestion) { questions.push(currentQuestion); currentQuestion = null; } };
 
             for (const line of lines) {
                 const trimmedLine = line.trim();
                 if (!trimmedLine) continue;
 
-                // 匹配判断题: "1. xxxx (√)" or "1. xxxx (×)"
-                const trueFalseMatch = trimmedLine.match(/^(\d+)[．\.]\s*(.+?)\s*（([√×])）$/);
-                if (trueFalseMatch) {
-                    if (currentQuestion) questions.push(currentQuestion);
+                // 判断题："1. xxxx (√)" —— 全角半角括号都认
+                const tf = trimmedLine.match(TF_RE);
+                if (tf) {
+                    flush();
                     questions.push({
                         id: idCounter++,
                         type: '判断题',
-                        question: `${trueFalseMatch[1]}. ${trueFalseMatch[2]}`,
+                        question: tf[2],
                         options: [],
-                        answer: trueFalseMatch[3]
+                        answer: normAnswer(tf[3])
                     });
-                    currentQuestion = null;
                     continue;
                 }
 
-                // 匹配选择题题干: "1. xxxx" or "1、xxxx"
-                const questionMatch = trimmedLine.match(/^(\d+)[、．\.]\s*(.+)/);
-                if (questionMatch) {
-                    if (currentQuestion) questions.push(currentQuestion); // 保存上一题
+                // 答案行："答案：B" / "【答案】：AC"
+                const ans = trimmedLine.match(ANSWER_RE);
+                if (currentQuestion && ans) {
+                    const a = normAnswer(ans[1]);
+                    currentQuestion.answer = a;
+                    if (/[√×]/.test(a)) {
+                        currentQuestion.type = '判断题';
+                        currentQuestion.options = [];
+                    } else {
+                        currentQuestion.type = a.length > 1 ? '多选题' : '单选题';
+                    }
+                    flush();
+                    continue;
+                }
+
+                // 选项行：支持一行多个选项，且不要求选项间有空格
+                if (currentQuestion && OPT_HEAD_RE.test(trimmedLine)) {
+                    currentQuestion.options.push(...splitOptions(trimmedLine));
+                    continue;
+                }
+
+                // 题号开头的题干
+                const qm = trimmedLine.match(new RegExp('^' + NUM_HEAD + '(.+)'));
+                if (qm) {
+                    flush();
                     currentQuestion = {
                         id: idCounter++,
-                        type: '未知', // 默认为未知
-                        question: trimmedLine,
+                        type: '未知',
+                        question: qm[1].trim(),
                         options: [],
                         answer: ''
                     };
                     continue;
                 }
 
-                // 匹配选项: "A. xxxx" or "A xxxx"
-                const optionsMatch = trimmedLine.match(/^[A-Z][\s．\.]/);
-                if (currentQuestion && optionsMatch) {
-                    // 将一行内的多个选项拆分
-                    const parts = trimmedLine.split(/\s+(?=[A-Z][\s．\.])/);
-                    currentQuestion.options.push(...parts);
-                    continue;
-                }
-                
-                // 匹配答案: "答案: A" or "答案：ABCD"
-                const answerMatch = trimmedLine.match(/^[答案|【答案解析】]+[:：]\s*([A-Z√×]+)/);
-                if (currentQuestion && answerMatch) {
-                    currentQuestion.answer = answerMatch[1];
-                    // 根据答案长度判断题型
-                    currentQuestion.type = currentQuestion.answer.length > 1 ? '多选题' : '单选题';
-                    questions.push(currentQuestion);
-                    currentQuestion = null; // 重置
-                }
+                // 其余行：并入题干（PDF 复制常把长题干折成多行）
+                if (currentQuestion) currentQuestion.question += trimmedLine;
             }
-             // 添加最后一题
-            if (currentQuestion) {
-                 questions.push(currentQuestion);
-            }
+            flush();
 
-            // 格式化输出
-            const outputString = `const questionBank = ${JSON.stringify(questions, null, 2)};`;
-            document.getElementById('outputJs').value = outputString;
-            alert(`转换完成！共成功解析 ${questions.length} 道题目。`);
+            // 选项按字母排序，修正"先 C 后 B"这类乱序；字母齐全时结果为 A/B/C/D
+            questions.forEach(q => {
+                if (q.type === '判断题' || !q.options.length) return;
+                q.options.sort((x, y) => x.trim().charAt(0).toUpperCase().localeCompare(y.trim().charAt(0).toUpperCase()));
+            });
+
+            const problems = validate(questions);
+
+            // 输出
+            const bankName = (document.getElementById('bankName').value || '新题库').trim();
+            document.getElementById('outputJs').value =
+                `const questionBankName = ${JSON.stringify(bankName)};\n` +
+                `const questionBank = ${JSON.stringify(questions, null, 2)};`;
+
+            // 自检报告
+            const count = { '单选题': 0, '多选题': 0, '判断题': 0, '未知': 0 };
+            questions.forEach(q => { count[q.type] = (count[q.type] || 0) + 1; });
+            const report = document.getElementById('report');
+            const summary = `共解析 ${questions.length} 题（单选 ${count['单选题']} / 多选 ${count['多选题']} / 判断 ${count['判断题']}` +
+                (count['未知'] ? ` / 未识别 ${count['未知']}` : '') + '）';
+            if (problems.length) {
+                report.hidden = false;
+                report.textContent = summary + `　⚠ 发现 ${problems.length} 处可疑，建议先修正再入库：\n` +
+                    problems.slice(0, 50).join('\n') +
+                    (problems.length > 50 ? `\n…（其余 ${problems.length - 50} 处略）` : '');
+            } else {
+                report.hidden = false;
+                report.textContent = summary + '　✔ 自检通过：无空答案、无字母跳号、无答案越界。';
+            }
+            report.classList.toggle('bad', problems.length > 0);
         });
     </script>
 </body>

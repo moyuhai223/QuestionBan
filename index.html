@@ -4,12 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>今天开“卷”</title>
+    <meta name="description" content="安全生产知识题库：关键词搜索、随机刷题、错题本、拍照搜题。">
 
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
 
-    <link rel="stylesheet" href="style.css?v=1.9">
+    <link rel="stylesheet" href="style.css?v=2.1">
 </head>
 <body>
 
@@ -21,35 +22,37 @@
         </div>
 
         <div id="category-filter" class="category-filter">
-            <select id="bankSelect" class="bank-select" title="选择题库"></select>
-            <button class="filter-btn active" data-type="单选题">单选</button>
-            <button class="filter-btn" data-type="多选题">多选</button>
-            <button class="filter-btn" data-type="判断题">判断</button>
-            <button id="modeToggleBtn" class="mode-toggle-btn" title="练习 / 查询">📝</button>
-            <button id="toggleViewBtn" class="toggle-view-btn" title="切换视图">💻</button>
-            <button id="clearCacheBtn" class="toggle-view-btn" title="清理缓存并获取最新版本">🔄</button>
+            <select id="bankSelect" class="bank-select" title="选择题库" aria-label="选择题库"></select>
+            <div class="seg" role="group" aria-label="题型筛选">
+                <button class="filter-btn active" data-type="单选题" aria-pressed="true">单选</button>
+                <button class="filter-btn" data-type="多选题" aria-pressed="false">多选</button>
+                <button class="filter-btn" data-type="判断题" aria-pressed="false">判断</button>
+            </div>
+            <button id="modeToggleBtn" class="mode-toggle-btn" title="练习 / 查询" aria-label="切换练习模式" aria-pressed="false">📝</button>
+            <button id="toggleViewBtn" class="toggle-view-btn" title="切换视图" aria-label="切换桌面或移动视图">💻</button>
+            <button id="clearCacheBtn" class="toggle-view-btn" title="清理缓存并获取最新版本" aria-label="清理缓存并获取最新版本">🔄</button>
         </div>
 
         <div id="bankInfo" class="bank-info"></div>
 
         <div id="searchView">
             <div class="search-box">
-                <input type="text" id="searchInput" placeholder="搜索…多个关键词用空格分隔">
-                <button id="clearButton">清空</button>
-                <button id="ocrBtn" title="拍照搜题 / 截图识别题目">📷</button>
+                <input type="text" id="searchInput" placeholder="搜索…多个关键词用空格分隔" aria-label="搜索题目关键词">
+                <button id="clearButton" aria-label="清空搜索">清空</button>
+                <button id="ocrBtn" title="拍照搜题 / 截图识别题目" aria-label="拍照或选择图片搜题">📷</button>
             </div>
-            <input type="file" id="ocrFile" accept="image/*" capture="environment" hidden>
-            <div id="ocrStatus" class="ocr-status" style="display:none"></div>
+            <!-- 不写 capture：手机上系统会弹出「拍照 / 相册」选择，截图也能选 -->
+            <input type="file" id="ocrFile" accept="image/*" hidden>
+            <div id="ocrStatus" class="ocr-status" role="status" aria-live="polite" style="display:none"></div>
 
             <div class="content-area">
                 <div class="results-panel">
                     <h2>搜索结果</h2>
-                    <ul id="resultsList">
-                        </ul>
+                    <ul id="resultsList" role="listbox" aria-label="搜索结果"></ul>
                 </div>
                 <div class="details-panel">
                     <h2>题目详情与答案</h2>
-                    <div id="detailsContent">
+                    <div id="detailsContent" aria-live="polite">
                         <p class="placeholder">请选择题型开始浏览或键入关键词搜索。</p>
                     </div>
                 </div>
@@ -71,7 +74,7 @@
                 <div id="practiceQ" class="practice-q"></div>
                 <div id="practiceOptions" class="practice-options"></div>
                 <button id="practiceSubmit" class="practice-submit" style="display:none">提交答案</button>
-                <div id="practiceFeedback" class="practice-feedback"></div>
+                <div id="practiceFeedback" class="practice-feedback" role="status" aria-live="polite"></div>
             </div>
             <div class="practice-nav">
                 <button id="practicePrev" class="p-nav-btn">← 上一题</button>
@@ -80,9 +83,9 @@
         </div>
     </div>
 
-    <script src="database.js?v=2.7"></script>
-    <script src="banks.js?v=2"></script>
-    <script src="script.js?v=4.1"></script>
+    <script src="database.js?v=2.8"></script>
+    <script src="banks.js?v=4"></script>
+    <script src="script.js?v=5.0"></script>
 
 </body>
 </html>

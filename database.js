@@ -1,4 +1,7 @@
+// 题库元数据：questionBankName 显示名 / questionBankId 唯一键（错题本按它分键，改了就丢历史错题）/ questionBankOrder 下拉排序
 const questionBankName = "安全生产月 · 882题";
+const questionBankId = "aqsy882";
+const questionBankOrder = 1;
 const questionBank = [
   {
     "id": 1,
@@ -2115,11 +2118,11 @@ const questionBank = [
     "type": "单选题",
     "question": "下列压力容器属于反应容器的是（）。",
     "options": [
-      "A. 热交换器收",
-      "C. 洗涤器",
-      "D. 流化床"
+      "A. 热交换器",
+      "B. 洗涤器",
+      "C. 流化床"
     ],
-    "answer": "D"
+    "answer": "C"
   },
   {
     "id": 189,
@@ -2160,8 +2163,9 @@ const questionBank = [
     "question": "某容器内的压力为1MPa，为了测量它，应用下列哪一量程的压力表（）。",
     "options": [
       "A. 0-1MPa",
-      "B. 0-1.6MPaC.0-2.5MPa",
-      "D. 0-4.0MPa。"
+      "B. 0-1.6MPa",
+      "C. 0-2.5MPa",
+      "D. 0-4.0MPa"
     ],
     "answer": "B"
   },
@@ -3644,7 +3648,9 @@ const questionBank = [
     "question": "TSG Q5001《起重机械使用管理规则》规定：在用起重机械至少（）进行一次日常维护保养和自行检查。",
     "options": [
       "A. 15天",
-      "B. 每月 C 每季度 D 每年"
+      "B. 每月",
+      "C. 每季度",
+      "D. 每年"
     ],
     "answer": "B"
   },
@@ -4390,9 +4396,10 @@ const questionBank = [
     "type": "单选题",
     "question": "生产经营单位应当制定本单位的应急预案演练计划,根据本单位的事故风险特点， （）至少组织一次综合应急预案演练或者专项应急预案演练，（）至少组织一次现场处置方案演练。",
     "options": [
-      "A. 每半年每年",
-      "C. 每年每半年 B、每半年每季度",
-      "D. 每年每季度"
+      "A. 每半年，每年",
+      "B. 每半年，每季度",
+      "C. 每年，每半年",
+      "D. 每年，每季度"
     ],
     "answer": "C"
   },
@@ -7880,7 +7887,8 @@ const questionBank = [
     "options": [
       "A. 生产经营场所和设施、设备、生产工艺，符合法律、法规和强制性标准规定的安全生产要求",
       "B. 设备、工具、用具等设施符合保护劳动者生理、心理健康的要求",
-      "C. 按照规定设置安全生产管理机构，配备安全生产管理人员生产布局合理，符合有害与无害作业分开的原则"
+      "C. 按照规定设置安全生产管理机构，配备安全生产管理人员",
+      "D. 生产布局合理，符合有害与无害作业分开的原则"
     ],
     "answer": "AC"
   },

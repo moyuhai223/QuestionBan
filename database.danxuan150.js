@@ -1,4 +1,7 @@
+// 题库元数据：questionBankName 显示名 / questionBankId 唯一键（错题本按它分键，改了就丢历史错题）/ questionBankOrder 下拉排序
 const questionBankName = "单选速记 · 150题";
+const questionBankId = "danxuan150";
+const questionBankOrder = 4;
 const questionBank = [
   {
     "id": 1,

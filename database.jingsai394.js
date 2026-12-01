@@ -1,4 +1,7 @@
+// 题库元数据：questionBankName 显示名 / questionBankId 唯一键（错题本按它分键，改了就丢历史错题）/ questionBankOrder 下拉排序
 const questionBankName = "竞赛400校正 · 394题";
+const questionBankId = "jingsai394";
+const questionBankOrder = 3;
 const questionBank = [
   {
     "id": 1,
@@ -1434,7 +1437,7 @@ const questionBank = [
     "options": [
       "A. 5米以下的高处作业",
       "B. 电冰箱维修作业",
-      "A. 有易燃易爆和烧伤危险的作业"
+      "C. 有易燃易爆和烧伤危险的作业"
     ],
     "answer": "A"
   },

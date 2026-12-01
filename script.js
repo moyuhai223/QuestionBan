@@ -2,6 +2,19 @@
 
 document.addEventListener('DOMContentLoaded', () => {
 
+    // --- 本地存储封装 ---
+    // 浏览器「阻止所有 Cookie」或部分隐私模式下，访问 localStorage 会直接抛 SecurityError。
+    // 之前裸调 getItem 会在初始化最前面抛错，导致整个回调中断、页面完全不可用。
+    const LS = {
+        get(k, d = null) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+        set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+    };
+    // 探测一次可用性：不可用时后续在题库信息条上提示「错题本无法保存」
+    const storageOK = (() => {
+        try { localStorage.setItem('__qb_probe__', '1'); localStorage.removeItem('__qb_probe__'); return true; }
+        catch (e) { return false; }
+    })();
+
     // --- 模糊匹配助手（用于拍照识别后在题库中找题）---
     // 只保留中文/字母/数字，去掉标点与空格，抵消 OCR 的标点误差
     const normText = (s) => (s || '').toLowerCase().replace(/[^0-9a-z一-鿿]/g, '');
@@ -47,33 +60,38 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- 题库引用（可切换）与索引构建 ---
     // QB 为当前生效题库；首值取 database.js 直接载入的 questionBank（默认库，首屏免等待）。
     let QB = (typeof questionBank !== 'undefined' && Array.isArray(questionBank)) ? questionBank : [];
+    // 只建搜索必需的索引。bigram/trigram 改按需构建（见 stemTrigrams / normBigrams）：
+    // 这两份集合占内存最多，而普通关键词搜索完全用不到，只有拍照搜题才需要。
     const buildIndexes = (arr) => {
         arr.forEach(q => {
+            if (q._indexed) return;                        // 幂等：重复调用不再白算一遍
             const optionsText = q.options.join(' ');
             q.searchableText = (q.question + ' ' + optionsText).toLowerCase();
             q._normStem = normText(q.question);            // 仅题干（主匹配键，排除选项干扰）
             q._norm = normText(q.searchableText);          // 题干+选项（并列时的次判据）
-            q._bg = bigrams(q._norm);
-            q._stg = trigrams(q._normStem);                // 题干三元组集（抗错字匹配用）
+            q._indexed = true;
         });
     };
     buildIndexes(QB);
 
-    // 用识别出的文字在【当前选中题型】里精确定位题目。综合评分：
+    const stemTrigrams = (q) => q._stg || (q._stg = trigrams(q._normStem));
+    const normBigrams = (q) => q._bg || (q._bg = bigrams(q._norm));
+
+    // 用识别出的文字在题库里精确定位题目。综合评分：
     //   tgHit  = 题干三元组在 OCR 里命中数（主判据，抗散落错字、不计位置）
     //   lcs    = 与题干的最长连续命中（加权提升精度，区分“仅共享开头套话”的沾边题）
     // 题号/选项/单选圈(○)等干扰：○等符号已被 normText 滤除；题号前缀在此剥离；
     // 用“题干自身三元组的命中比例”度量，分母是题干，不受截图里选项/界面文字稀释。
-    const matchByText = (ocrText, topN = 8) => {
+    // scope：限定题型；传 null 表示全库搜（当前题型没命中时退一步用，避免“拍判断题却停在单选 tab”直接失败）
+    const matchByText = (ocrText, topN = 8, scope = currentFilterType) => {
         const raw = (ocrText || '').replace(/^\s*\d{1,3}\s*[.．、]\s*/, '');  // 去掉考试题号"46."
         const q = normText(raw).slice(0, 240);
         if (q.length < 2) return [];
         const qbg = bigrams(q);
         const qtg = trigrams(q);
         // 阶段1：用便宜的 trigram 命中数粗筛 top-40（真匹配的题干三元组几乎全中，必在其中）
-        const rough = QB
-            .filter(x => x.type === currentFilterType)
-            .map(x => ({ x, tgHit: interCount(x._stg, qtg) }))
+        const rough = (scope ? QB.filter(x => x.type === scope) : QB)
+            .map(x => ({ x, tgHit: interCount(stemTrigrams(x), qtg) }))
             .filter(s => s.tgHit > 0)
             .sort((a, b) => b.tgHit - a.tgHit)
             .slice(0, 40);
@@ -81,7 +99,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const scored = rough
             .map(s => {
                 const lcs = lcsLen(q, s.x._normStem);
-                return { x: s.x, lcs, score: s.tgHit + 0.3 * lcs, d: dice(qbg, s.x._bg) };
+                return { x: s.x, lcs, score: s.tgHit + 0.3 * lcs, d: dice(qbg, normBigrams(s.x)) };
             })
             .filter(s => s.score >= 4)                   // 几乎不相关的直接排除
             .sort((p, n) => (n.score - p.score) || (n.lcs - p.lcs) || (n.d - p.d));
@@ -113,17 +131,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const practiceState = {};                     // id -> { picked, correct }
     let sess = { answered: 0, correct: 0 };
     // 题库选择 + 按题库隔离的错题本（不同题库题号都从 1 起，必须分键存）
+    // bankList 由 tools/build_banks.py 扫描 database*.js 自动生成（banks.js）。
+    // 这里再兜一层：banks.js 缺失/为空时也要能用默认库，不能把下拉框留空。
     const BANK_KEY = 'qb_bank_v1';
-    const bankList = (typeof QB_BANKS !== 'undefined') ? QB_BANKS : [];
-    const defaultBankId = (typeof QB_DEFAULT_BANK !== 'undefined') ? QB_DEFAULT_BANK
-        : (bankList[0] && bankList[0].id);
+    const bankList = (typeof QB_BANKS !== 'undefined' && Array.isArray(QB_BANKS)) ? QB_BANKS.slice() : [];
+    if (!bankList.length) {
+        bankList.push({
+            id: 'default',
+            file: 'database.js',
+            name: (typeof questionBankName !== 'undefined') ? questionBankName : '默认题库'
+        });
+    }
+    const defaultBankId = (typeof QB_DEFAULT_BANK !== 'undefined' && bankList.some(b => b.id === QB_DEFAULT_BANK))
+        ? QB_DEFAULT_BANK
+        : bankList[0].id;
     const bankExists = (id) => bankList.some(b => b.id === id);
-    let currentBankId = localStorage.getItem(BANK_KEY);
+    let currentBankId = LS.get(BANK_KEY);
     if (!bankExists(currentBankId)) currentBankId = defaultBankId;
     const wrongKeyFor = (id) => 'qb_wrong_v1__' + id;
     let wrongSet = new Set();
     const loadWrong = (id) => {
-        try { wrongSet = new Set(JSON.parse(localStorage.getItem(wrongKeyFor(id)) || '[]')); }
+        try { wrongSet = new Set(JSON.parse(LS.get(wrongKeyFor(id), '[]'))); }
         catch (e) { wrongSet = new Set(); }
     };
     loadWrong(currentBankId);
@@ -163,14 +191,22 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // 只切换题型状态与按钮高亮，不触发搜索（拍照搜题自动切题型时用）
+    const setFilterType = (type) => {
+        currentFilterType = type;
+        filterButtons.forEach(btn => {
+            const on = btn.dataset.type === type;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+    };
+
     filterButtons.forEach(button => {
         button.addEventListener('click', () => {
             if (header) {
                 header.classList.add('hidden');
             }
-            filterButtons.forEach(btn => btn.classList.remove('active'));
-            button.classList.add('active');
-            currentFilterType = button.dataset.type;
+            setFilterType(button.dataset.type);
             if (appMode === 'practice') startPractice();   // 练习模式下切题型=换练习范围
             else performSearch();                           // 查询模式下执行搜索
         });
@@ -185,12 +221,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // ↑↓ 选择搜索结果：只在查询视图、且列表有结果时接管。
+    // 之前无条件 preventDefault，导致整页无法用方向键滚动、练习模式误触、
+    // 焦点在题库下拉框时也改不了选项。
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        if (appMode !== 'search') return;
+        const t = event.target;
+        if (t && t !== searchInput && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+        const items = resultsList.querySelectorAll('li[data-id]');
+        if (items.length === 0) return;              // 没结果就别抢方向键
         event.preventDefault();
-        const items = document.querySelectorAll('#resultsList li:not(.placeholder)');
-        if (items.length === 0) return;
-        const currentSelected = document.querySelector('#resultsList li.selected');
+        const currentSelected = resultsList.querySelector('li.selected');
         let nextIndex = 0;
         if (currentSelected) {
             const currentIndex = Array.from(items).indexOf(currentSelected);
@@ -202,8 +244,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 nextIndex = currentIndex;
             }
         }
-        const newId = items[nextIndex].dataset.id;
-        showDetails(newId);
+        showDetails(items[nextIndex].dataset.id);
     });
 
     const debounce = (func, delay) => {
@@ -215,62 +256,141 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // --- 核心功能函数 ---
+    const RESULT_LIMIT = 100;          // 单次渲染上限：关键词过宽时（如"的"命中 474 条）避免卡顿
+    let currentTokens = [];            // 当前搜索词，用于结果列表高亮
+    let selectedLi = null;             // 当前选中项，避免每次全量遍历清 class
+    const resultsHeading = document.querySelector('.results-panel h2');
+
+    const esc = (s) => String(s).replace(/[&<>"']/g,
+        c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    // 在纯文本上算出命中区间，再分段转义拼接：这样高亮标记不会被 HTML 实体破坏
+    const highlight = (text, tokens) => {
+        const src = String(text);
+        if (!tokens || !tokens.length) return esc(src);
+        const lower = src.toLowerCase();
+        const ranges = [];
+        tokens.forEach(tk => {
+            let i = 0;
+            while ((i = lower.indexOf(tk, i)) !== -1) { ranges.push([i, i + tk.length]); i += tk.length; }
+        });
+        if (!ranges.length) return esc(src);
+        ranges.sort((a, b) => a[0] - b[0]);
+        const merged = [];
+        for (const r of ranges) {
+            const last = merged[merged.length - 1];
+            if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+            else merged.push([r[0], r[1]]);
+        }
+        let out = '', pos = 0;
+        merged.forEach(([s, e]) => {
+            out += esc(src.slice(pos, s)) + '<mark>' + esc(src.slice(s, e)) + '</mark>';
+            pos = e;
+        });
+        return out + esc(src.slice(pos));
+    };
+
+    const setHeading = (n) => {
+        if (resultsHeading) resultsHeading.textContent = (typeof n === 'number') ? '搜索结果（' + n + '）' : '搜索结果';
+    };
+
+    const showPlaceholder = (listMsg, detailMsg) => {
+        selectedLi = null;
+        resultsList.innerHTML = '<li class="placeholder" role="presentation">' + esc(listMsg) + '</li>';
+        detailsContent.innerHTML = '<p class="placeholder">' + esc(detailMsg) + '</p>';
+    };
+
     const performSearch = () => {
         const raw = searchInput.value.trim().toLowerCase();
 
         // 如果没有关键词，则重置界面并停止执行
         if (!raw) {
-            resultsList.innerHTML = '<li class="placeholder">请在上方输入关键词开始搜索...</li>';
-            detailsContent.innerHTML = '<p class="placeholder">输入关键词后，结果将在此显示。</p>';
+            currentTokens = [];
+            setHeading();
+            showPlaceholder('请在上方输入关键词开始搜索...', '输入关键词后，结果将在此显示。');
             return;
         }
 
         // 按空格拆成多个关键词，要求全部命中（AND）；单个词时即普通子串搜索
         const tokens = raw.split(/\s+/).filter(Boolean);
-        const questionsOfType = QB.filter(q => q.type === currentFilterType);
-        const filteredResults = questionsOfType.filter(q =>
-            tokens.every(t => q.searchableText.includes(t)));
+        currentTokens = tokens;
+        const filteredResults = QB.filter(q =>
+            q.type === currentFilterType && tokens.every(t => q.searchableText.includes(t)));
         displayResults(filteredResults);
     };
 
+    // 关键词只命中选项、没命中题干时，补一段命中的选项原文，
+    // 否则用户看到一条没有任何高亮的结果，不知道为什么会匹配上
+    const optionSnippet = (q, tokens) => {
+        if (!tokens || !tokens.length) return null;
+        const stem = q.question.toLowerCase();
+        if (tokens.some(t => stem.includes(t))) return null;
+        for (const opt of q.options) {
+            if (tokens.some(t => opt.toLowerCase().includes(t))) return opt;
+        }
+        return null;
+    };
+
+    // 批量渲染：DocumentFragment 一次插入 + 事件委托（监听在下方统一挂一次），
+    // 超量时截断并提示，避免几百个节点逐个 append 反复触发布局。
     const displayResults = (results) => {
-        resultsList.innerHTML = '';
+        selectedLi = null;
+        resultsList.textContent = '';
         if (results.length === 0) {
-            resultsList.innerHTML = '<li class="placeholder">未找到相关题目。</li>';
-            detailsContent.innerHTML = '<p class="placeholder">请尝试其他关键词或分类。</p>';
+            setHeading(0);
+            showPlaceholder('未找到相关题目。', '请尝试其他关键词或分类。');
             return;
         }
-        results.forEach(q => {
-            const listItem = document.createElement('li');
-            listItem.dataset.id = q.id;
-            listItem.textContent = `[${q.type}] ${q.question.substring(0, 50)}...`;
-            listItem.addEventListener('click', () => showDetails(q.id));
-            resultsList.appendChild(listItem);
+        setHeading(results.length);
+        const shown = results.slice(0, RESULT_LIMIT);
+        const frag = document.createDocumentFragment();
+        shown.forEach(q => {
+            const li = document.createElement('li');
+            li.dataset.id = q.id;
+            li.setAttribute('role', 'option');
+            li.setAttribute('aria-selected', 'false');
+            const tail = q.question.length > 50 ? '…' : '';
+            let html = '[' + esc(q.type) + '] ' + highlight(q.question.slice(0, 50), currentTokens) + tail;
+            const snip = optionSnippet(q, currentTokens);
+            if (snip) html += '<span class="hit-opt">　↳ ' + highlight(snip.slice(0, 46), currentTokens) + '</span>';
+            li.innerHTML = html;
+            frag.appendChild(li);
         });
-        if (results.length > 0) {
-            showDetails(results[0].id);
+        if (results.length > RESULT_LIMIT) {
+            const more = document.createElement('li');
+            more.className = 'placeholder';
+            more.setAttribute('role', 'presentation');
+            more.textContent = '仅显示前 ' + RESULT_LIMIT + ' 条，共 ' + results.length + ' 条 —— 请补充关键词缩小范围';
+            frag.appendChild(more);
         }
+        resultsList.appendChild(frag);      // 一次性插入，只触发一次布局
+        showDetails(shown[0].id);
     };
-    
+
     const showDetails = (questionId) => {
-        const allListItems = document.querySelectorAll('#resultsList li');
-        allListItems.forEach(item => item.classList.remove('selected'));
-        const currentListItem = document.querySelector(`#resultsList li[data-id='${questionId}']`);
+        const id = parseInt(questionId, 10);
+        const currentListItem = resultsList.querySelector(`li[data-id='${id}']`);
+        if (selectedLi && selectedLi !== currentListItem) {
+            selectedLi.classList.remove('selected');
+            selectedLi.setAttribute('aria-selected', 'false');
+        }
         if (currentListItem) {
             currentListItem.classList.add('selected');
+            currentListItem.setAttribute('aria-selected', 'true');
+            selectedLi = currentListItem;
             currentListItem.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
-        const question = QB.find(q => q.id === parseInt(questionId, 10));
+        const question = QB.find(q => q.id === id);
         if (!question) return;
-        let detailsHtml = `<div class="question-text">${question.question}</div>`;
+        let detailsHtml = `<div class="question-text">${esc(question.question)}</div>`;
         if (question.options && question.options.length > 0) {
             detailsHtml += '<ul class="options-list">';
             question.options.forEach(option => {
                 const optionLetter = option.trim().charAt(0);
                 if (question.answer.includes(optionLetter)) {
-                    detailsHtml += `<li class="correct-answer">${option}</li>`;
+                    detailsHtml += `<li class="correct-answer">${esc(option)}</li>`;
                 } else {
-                    detailsHtml += `<li>${option}</li>`;
+                    detailsHtml += `<li>${esc(option)}</li>`;
                 }
             });
             detailsHtml += '</ul>';
@@ -298,6 +418,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         detailsContent.innerHTML = detailsHtml;
     };
+
+    // 事件委托：一个监听覆盖全部结果项，替代过去「每项一个闭包」
+    resultsList.addEventListener('click', (e) => {
+        const li = e.target.closest('li[data-id]');
+        if (li) showDetails(li.dataset.id);
+    });
 
     // --- 拍照搜题（OCR）：调用服务端 RapidOCR；后端不存在/失败则提示手动搜索 ---
     const setOcrStatus = (msg) => {
@@ -341,11 +467,22 @@ document.addEventListener('DOMContentLoaded', () => {
         const blob = await shrinkForUpload(file);
         setOcrStatus('已压缩至约 ' + Math.round(blob.size / 1024) + ' KB，上传识别中…');
         const b64 = await blobToBase64(blob);
-        const resp = await fetch('/umi-ocr', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ base64: b64 })
-        });
+        // 必须有超时：反代挂了但连接不断时，没有 abort 会让按钮一直处于禁用状态
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 20000);
+        let resp;
+        try {
+            resp = await fetch('/umi-ocr', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ base64: b64 }),
+                signal: ctrl.signal
+            });
+        } catch (e) {
+            throw new Error(e && e.name === 'AbortError' ? '识别超时（20 秒）' : '网络异常');
+        } finally {
+            clearTimeout(timer);
+        }
         if (!resp.ok) throw new Error('后端 ' + resp.status);
         const j = await resp.json();
         if (j.code === 100) {
@@ -383,7 +520,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     displayResults([]);
                     return;
                 }
-                const matches = matchByText(text, 8);
+                // 先在当前题型里找；找不到就全库再找一次（用户很可能停在「单选」却拍了判断题）
+                let matches = matchByText(text, 8, currentFilterType);
+                let autoSwitched = false;
+                if (!matches.length) {
+                    matches = matchByText(text, 8, null);
+                    if (matches.length) {
+                        autoSwitched = true;
+                        setFilterType(matches[0].type);
+                    }
+                }
                 if (!matches.length) {
                     setOcrStatus('识别为「' + shown.slice(0, 24) + (shown.length > 24 ? '…' : '') + '」，题库未匹配到。' + manualTip);
                     displayResults([]);
@@ -391,7 +537,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 if (header) header.classList.add('hidden');
                 setOcrStatus('［服务端OCR］识别：' + shown.slice(0, 46) + (shown.length > 46 ? '…' : '') +
+                    (autoSwitched ? '　（已自动切到「' + currentFilterType + '」）' : '') +
                     '　—— 已跳到答案，绿色为正确项。');
+                currentTokens = [];          // 拍照结果不沿用上一次搜索词做高亮
                 displayResults(matches);
                 // 识别成功后直接滚到答案：优先对准绿色正确项 / 答案框，手机上免去手动下滑
                 requestAnimationFrame(() => {
@@ -423,7 +571,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const pOptShuffle = document.getElementById('practiceOptShuffle');
     const pWrongOnly = document.getElementById('practiceWrongOnly');
 
-    const saveWrong = () => { try { localStorage.setItem(wrongKeyFor(currentBankId), JSON.stringify([...wrongSet])); } catch (e) {} };
+    const saveWrong = () => { LS.set(wrongKeyFor(currentBankId), JSON.stringify([...wrongSet])); };
     const shuffleArr = (arr) => {
         for (let i = arr.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0;[arr[i], arr[j]] = [arr[j], arr[i]]; }
         return arr;
@@ -544,6 +692,7 @@ document.addEventListener('DOMContentLoaded', () => {
             practiceView.style.display = 'block';
             modeToggleBtn.innerHTML = '🔍';
             modeToggleBtn.title = '返回查询';
+            modeToggleBtn.setAttribute('aria-pressed', 'true');
             modeToggleBtn.classList.add('active');
             if (header) header.classList.add('hidden');
             startPractice();
@@ -552,6 +701,7 @@ document.addEventListener('DOMContentLoaded', () => {
             searchView.style.display = '';
             modeToggleBtn.innerHTML = '📝';
             modeToggleBtn.title = '练习 / 查询';
+            modeToggleBtn.setAttribute('aria-pressed', 'false');
             modeToggleBtn.classList.remove('active');
         }
     };
@@ -585,7 +735,12 @@ document.addEventListener('DOMContentLoaded', () => {
             name: (typeof questionBankName !== 'undefined') ? questionBankName : '默认题库'
         };
     }
-    const bankNameOf = (id) => (bankCache[id] && bankCache[id].name) || id;
+    // 题库名优先用 banks.js 里生成好的 name（下拉框立即显示，无需先下载题库文件）；
+    // 只有旧版 banks.js（没有 name 字段）才会退回「先 fetch 再取名」。
+    const bankNameOf = (id) => {
+        const meta = bankList.find(b => b.id === id);
+        return (meta && meta.name) || (bankCache[id] && bankCache[id].name) || id;
+    };
 
     // 题库文件形如 `const questionBankName="X"; const questionBank=[...]`。const 不能重复声明，
     // 故 fetch 成文本后：正则读题库名 + 截取首个 `[` 到末个 `]` 再 JSON.parse 取题目数组。
@@ -608,7 +763,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const parts = [];
         ['单选题', '多选题', '判断题'].forEach(tp => { if (t[tp]) parts.push(tp.replace('题', '') + t[tp]); });
         bankInfo.textContent = '📚 当前题库：' + (name || '') + '　共 ' + arr.length + ' 题' +
-            (parts.length ? '（' + parts.join(' / ') + '）' : '');
+            (parts.length ? '（' + parts.join(' / ') + '）' : '') +
+            (storageOK ? '' : '　⚠ 浏览器禁用了本地存储，错题本无法保存');
     };
 
     const applyBank = (arr, bankId, name) => {
@@ -616,15 +772,16 @@ document.addEventListener('DOMContentLoaded', () => {
         buildIndexes(QB);
         currentBankId = bankId;
         loadWrong(bankId);
-        localStorage.setItem(BANK_KEY, bankId);
+        LS.set(BANK_KEY, bankId);
         if (bankSelect) bankSelect.value = bankId;
         updateBankInfo(arr, name || bankNameOf(bankId));
         searchInput.value = '';
+        currentTokens = [];
         if (appMode === 'practice') {
             startPractice();
         } else {
-            resultsList.innerHTML = '<li class="placeholder">请在上方输入关键词开始搜索...</li>';
-            detailsContent.innerHTML = '<p class="placeholder">输入关键词后，结果将在此显示。</p>';
+            setHeading();
+            showPlaceholder('请在上方输入关键词开始搜索...', '输入关键词后，结果将在此显示。');
         }
     };
 
@@ -651,13 +808,13 @@ document.addEventListener('DOMContentLoaded', () => {
         bankList.forEach(b => {
             const opt = document.createElement('option');
             opt.value = b.id;
-            opt.textContent = bankNameOf(b.id) === b.id ? '加载中…' : bankNameOf(b.id);
+            opt.textContent = b.name || '加载中…';
             bankSelect.appendChild(opt);
         });
         bankSelect.value = currentBankId;
         bankSelect.addEventListener('change', () => loadBank(bankSelect.value));
-        // 预取非默认题库：读出题库名填进下拉，并缓存数组（之后切换瞬时）
-        bankList.filter(b => !bankCache[b.id]).forEach(async (b) => {
+        // 仅对「缺名字」的旧式题库做预取取名；自动生成的 banks.js 已带 name，首屏不再多发请求
+        bankList.filter(b => !b.name && !bankCache[b.id]).forEach(async (b) => {
             try {
                 const got = await fetchBank(b);
                 bankCache[b.id] = got;
@@ -674,10 +831,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const debouncedSearch = debounce(performSearch, 300);
     searchInput.addEventListener('input', debouncedSearch);
 
-    // ▼▼▼ 修改的初始化逻辑 ▼▼▼
     // 初始化页面提示信息，不主动调用 performSearch()
-    resultsList.innerHTML = '<li class="placeholder">请在上方输入关键词开始搜索...</li>';
-    detailsContent.innerHTML = '<p class="placeholder">输入关键词后，结果将在此显示。</p>';
+    showPlaceholder('请在上方输入关键词开始搜索...', '输入关键词后，结果将在此显示。');
 
     // 载入起始题库（默认库走内存，记忆的非默认库则 fetch），并显示当前题库信息
     loadBank(currentBankId);

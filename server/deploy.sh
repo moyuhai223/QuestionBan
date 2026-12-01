@@ -26,10 +26,35 @@ STATIC_ONLY=0
 
 echo "==> [1/4] 部署静态站到 $DEST"
 mkdir -p "$DEST"
-for item in index.html script.js style.css database.js converter.html export.html import.html ie8 README.md; do
-    if [ -e "$SRC/$item" ]; then cp -a "$SRC/$item" "$DEST/"; fi
+# 遍历仓库根目录全量同步，不再用白名单：
+# 旧白名单漏了 banks.js 与各题库文件，导致线上题库下拉为空、多题库整体失效。
+shopt -s nullglob
+for item in "$SRC"/*; do
+    case "$(basename "$item")" in
+        server|node_modules|tools|ocr_server.py) continue ;;   # 服务端源码 / 依赖不进网站目录
+    esac
+    cp -a "$item" "$DEST/"
 done
+shopt -u nullglob
 rm -rf "$DEST/tess"        # 旧版离线模型目录已弃用，清掉省空间
+
+# 自动重建题库注册表：扫描 database*.js，把题库名/题数写进 banks.js。
+# 新增题库只要把 database.<名>.js 放进仓库，重新部署即可，无需手改任何配置。
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SRC/tools/build_banks.py" --src "$DEST" --out "$DEST/banks.js" \
+        || echo "    ⚠ 题库注册表重建失败，沿用仓库内已有的 banks.js"
+else
+    echo "    ⚠ 未找到 python3，跳过题库注册表重建（沿用仓库内已有的 banks.js）"
+fi
+
+# 部署后自检：index.html 里引用的本地资源必须全部落地，缺一个就中止
+miss=""
+for rel in $(grep -oE '(src|href)="[^"]+"' "$SRC/index.html" \
+             | sed -E 's/^[a-z]+="//; s/"$//; s/\?.*$//' \
+             | grep -vE '^(https?:|//|data:|#)' ); do
+    [ -e "$DEST/$rel" ] || miss="$miss $rel"
+done
+[ -z "$miss" ] || { echo "✖ 部署缺文件：$miss"; exit 1; }
 owner="$(stat -c '%U:%G' "$DEST" 2>/dev/null || echo root:root)"
 chown -R "$owner" "$DEST" 2>/dev/null || true
 chmod -R a+rX "$DEST" 2>/dev/null || true

@@ -1,4 +1,7 @@
+// 题库元数据：questionBankName 显示名 / questionBankId 唯一键（错题本按它分键，改了就丢历史错题）/ questionBankOrder 下拉排序
 const questionBankName = "安全知识 · 396题";
+const questionBankId = "aqzs396";
+const questionBankOrder = 2;
 const questionBank = [
   {
     "id": 1,

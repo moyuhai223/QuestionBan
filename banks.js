@@ -6,10 +6,11 @@ const QB_BANKS = [
     { id: "aqzs396", file: "database.aqzs396.js", name: "安全知识 · 396题", count: 396 },
     { id: "jingsai394", file: "database.jingsai394.js", name: "竞赛400校正 · 394题", count: 394 },
     { id: "danxuan150", file: "database.danxuan150.js", name: "单选速记 · 150题", count: 150 },
+    { id: "smoketest", file: "database.smoketest.js", name: "冒烟测试 · 3题", count: 3 },
 ];
 
 // 默认题库：文件名为 database.js 的那个，index.html 已用 <script> 直接载入
 const QB_DEFAULT_BANK = "aqsy882";
 
 // 题库内容指纹：内容变了才会变，用作 fetch 的缓存键，免去手动改版本号
-const QB_BANK_VER = "4f60d0f256";
+const QB_BANK_VER = "2af2c96317";

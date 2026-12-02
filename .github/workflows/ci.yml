@@ -1,0 +1,46 @@
+name: QuestionBan CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: questionban-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: JavaScript syntax
+        run: node --check script.js
+      - name: Search regression tests
+        run: node tools/tests/search.test.cjs
+      - name: Bank schema and answer validation
+        run: node tools/tests/validate-banks.cjs
+
+  ocr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install 'numpy<3' 'opencv-python-headless<5'
+      - name: Compile Python modules
+        run: python -m py_compile server/rapidocr_server.py tools/build_banks.py
+      - name: OCR HTTP regression tests
+        run: python -m unittest discover -s server/tests -v

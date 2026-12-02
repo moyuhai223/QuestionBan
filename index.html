@@ -10,7 +10,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
 
-    <link rel="stylesheet" href="style.css?v=2.1">
+    <link rel="stylesheet" href="style.css?v=2.2">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
 </head>
 <body>
@@ -25,7 +25,8 @@
         <div id="category-filter" class="category-filter">
             <select id="bankSelect" class="bank-select" title="选择题库" aria-label="选择题库"></select>
             <div class="seg" role="group" aria-label="题型筛选">
-                <button class="filter-btn active" data-type="单选题" aria-pressed="true">单选</button>
+                <button class="filter-btn active" data-type="" aria-pressed="true">全部</button>
+                <button class="filter-btn" data-type="单选题" aria-pressed="false">单选</button>
                 <button class="filter-btn" data-type="多选题" aria-pressed="false">多选</button>
                 <button class="filter-btn" data-type="判断题" aria-pressed="false">判断</button>
             </div>
@@ -37,6 +38,14 @@
         <div id="bankInfo" class="bank-info"></div>
 
         <div id="searchView">
+            <div class="search-scope">
+                <label for="searchScope">搜索范围</label>
+                <select id="searchScope" class="bank-select" aria-label="搜索范围">
+                    <option value="current">当前题库</option>
+                    <option value="all">全部题库</option>
+                </select>
+                <span id="searchStatus" class="search-status" role="status" aria-live="polite"></span>
+            </div>
             <div class="search-box">
                 <input type="text" id="searchInput" placeholder="搜索…多个关键词用空格分隔" aria-label="搜索题目关键词">
                 <button id="clearButton" aria-label="清空搜索">清空</button>
@@ -94,7 +103,7 @@
         // 完全不想让页面联网发现题库时，取消下一行注释。
         // const QB_BANK_DISCOVER = false;
     </script>
-    <script src="script.js?v=5.2"></script>
+    <script src="script.js?v=5.3"></script>
 
 </body>
 </html>

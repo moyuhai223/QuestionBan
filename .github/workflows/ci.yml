@@ -75,7 +75,8 @@ jobs:
   # One-time annotated tag publication for the explicitly requested release.
   # It cannot run on PRs, unrelated commits, or manual reruns of another commit.
   tag_v2_4:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: v2.4'
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: v2.4'
     needs: [frontend, ocr, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

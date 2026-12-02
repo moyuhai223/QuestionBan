@@ -623,34 +623,12 @@ mark {
     }
 }
 
-/* 跨题库搜索：范围选择、状态和来源标签 */
-.search-scope {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 10px;
-    color: var(--text);
-    font-size: .9rem;
-}
-.search-scope .bank-select { flex: 0 0 auto; max-width: 100%; }
-.search-status { flex: 1 1 200px; min-width: 0; color: var(--dim); overflow-wrap: anywhere; }
-.search-status:empty { display: none; }
-.result-source {
-    display: block;
-    margin-top: 4px;
-    font-size: .8rem;
-    line-height: 1.4;
-    color: var(--dim);
-    overflow-wrap: anywhere;
-}
-#detailsContent > .result-source { margin: 0 0 8px; }
 @media (max-width: 600px) {
     .seg { max-width: 100%; flex-wrap: wrap; }
     .filter-btn { padding: 7px 12px; }
 }
 
-/* 离线题库与 PWA 安装 */
+/* 网页离线题库 */
 .offline-controls {
     display: flex;
     gap: 8px;
@@ -663,13 +641,6 @@ mark {
 .offline-controls[hidden], .offline-controls button[hidden] { display: none; }
 #offlineStatus { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
 .offline-controls button { white-space: normal; }
-
-/* 本地学习数据备份 */
-.backup-panel { margin: 0 0 14px; color: var(--text); font-size: .88rem; }
-.backup-panel summary { cursor: pointer; color: var(--primary); padding: 6px 0; }
-.backup-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0 0; }
-.backup-note, #backupStatus { color: var(--dim); margin: 8px 0; overflow-wrap: anywhere; }
-#backupStatus:empty { display: none; }
 
 /* 原生可聚焦练习按钮与本地保存状态 */
 .p-opt { width: 100%; text-align: left; font: inherit; color: var(--text); min-height: 44px; }
@@ -685,5 +656,5 @@ mark {
     .category-filter .filter-btn, .category-filter .bank-select { min-height: 44px; }
     .category-filter .toggle-view-btn { width: 44px; height: 44px; flex: 0 0 44px; }
     .category-filter .mode-toggle-btn { min-height: 44px; }
-    .backup-actions .p-btn, .offline-controls .p-btn, .practice-toggles .p-btn { min-height: 44px; }
+    .offline-controls .p-btn, .practice-toggles .p-btn { min-height: 44px; }
 }

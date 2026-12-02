@@ -21,7 +21,7 @@ async function runPwaTests(source, URLImpl) {
         keys: async () => [...storage.keys()],
         delete: async name => storage.delete(name)
     };
-    const page = version => ['style.css', 'script.js', 'banks.js', 'database.js', 'pwa.js', 'backup.js', 'manifest.webmanifest']
+    const page = version => ['style.css', 'script.js', 'banks.js', 'database.js', 'pwa.js']
         .map(path => '<script src="' + path + '?v=' + version + '"></script>').join('');
     const bank = 'const questionBank = [{"id":1,"type":"判断题","question":"测试","options":[],"answer":"√"}];';
     let version = 1, failScript = false;
@@ -51,15 +51,20 @@ async function runPwaTests(source, URLImpl) {
     await wait('install');
     assert(skipped, 'Installation completes only after shell is cached');
     storage.set('unrelated-cache', new Map());
-    storage.set(prefix + 'shell-old', new Map());
+    storage.set(prefix + 'shell-v2', new Map([[scope + 'backup.js?v=1', new Reply('old backup')], [scope + 'manifest.webmanifest?v=1', new Reply('old manifest')]]));
+    storage.set(prefix + 'banks-v1', new Map([[scope + 'database.saved.js?v=1', new Reply(bank)]]));
     await wait('activate');
-    assert(claimed && storage.has('unrelated-cache') && !storage.has(prefix + 'shell-old'), 'Activation cleanup is app scoped');
+    assert(claimed && storage.has('unrelated-cache') && !storage.has(prefix + 'shell-v2'), 'Activation removes old shell including removed features, without touching other sites');
+    assert(storage.has(prefix + 'banks-v1'), 'Previously downloaded banks preserved');
+    assert(!calls.some(url => /backup\.js|manifest\.webmanifest|icon-(192|512)\.png/.test(url)), 'Removed resources not precached');
     online = false;
     assert((await request(scope, 'navigate')).body === page(1), 'Offline navigation serves saved index');
     assert((await request(scope + 'database.js?v=1')).body === bank, 'Default bank available offline');
     assert((await request(scope + 'script.js?v=1')).status === 200, 'Versioned script available offline');
     assert((await request(scope + 'database.other.js?v=1')).status === 503, 'Missing bank returns explicit failure');
     assert(await request(scope + 'umi-ocr', 'same-origin', 'POST') === undefined, 'OCR POST remains network-only');
+    assert(await request(scope + 'backup.js?v=1') === undefined && await request(scope + 'manifest.webmanifest?v=1') === undefined, 'Removed resources not served by the worker');
+    assert((await request(scope + 'database.saved.js?v=1')).body === bank, 'Previous offline bank still available');
     assert(await request('https://example.test/OtherApp/script.js?v=1') === undefined, 'Other application not intercepted');
     assert(await request('https://another.test/QuestionBan/database.js?v=1') === undefined, 'External host not intercepted');
     online = true;

@@ -121,12 +121,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const ocrBtn = document.getElementById('ocrBtn');
     const ocrFile = document.getElementById('ocrFile');
     const ocrStatus = document.getElementById('ocrStatus');
-    const searchScope = document.getElementById('searchScope');
-    const searchStatus = document.getElementById('searchStatus');
-    const setSearchStatus = (message = '') => { searchStatus.textContent = message; };
     let searchRevision = 0;
+    let bankLoadRevision = 0;
+    let bankLoading = false;
     const invalidateSearch = () => ++searchRevision;
-    const isSearchCurrent = (revision) => revision === searchRevision && appMode === 'search';
+    const isSearchCurrent = (revision) => revision === searchRevision && appMode === 'search' && !bankLoading;
 
     // --- 状态变量 ---
     let currentFilterType = ''; // 空字符串表示全部题型
@@ -165,8 +164,6 @@ document.addEventListener('DOMContentLoaded', () => {
         catch (e) { wrongSet = new Set(); }
     };
     loadWrong(currentBankId);
-    // 导入只更新已保存的错题集合，不打断正在进行的练习。
-    document.addEventListener('questionban:backup-restored', () => loadWrong(currentBankId));
 
     // --- 事件监听 ---
     toggleViewBtn.addEventListener('click', () => {
@@ -274,7 +271,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const RESULT_LIMIT = 100;          // 单次渲染上限：关键词过宽时（如"的"命中 474 条）避免卡顿
     let currentTokens = [];            // 当前搜索词，用于结果列表高亮
     let selectedLi = null;             // 当前选中项，避免每次全量遍历清 class
-    const visibleResults = new Map(); // 渲染序号 -> { q, bankId, bankName, li }，不使用跨库重复题号
+    const visibleResults = new Map(); // 渲染序号 -> { q, li }
     const resultsHeading = document.querySelector('.results-panel h2');
 
     const esc = (s) => String(s).replace(/[&<>"']/g,
@@ -317,15 +314,16 @@ document.addEventListener('DOMContentLoaded', () => {
         detailsContent.innerHTML = '<p class="placeholder">' + esc(detailMsg) + '</p>';
     };
 
-    const entriesForBank = (arr, bankId, bankName, type, tokens) => arr
-        .filter(q => (!type || q.type === type) && tokens.every(t => q.searchableText.includes(t)))
-        .map(q => ({ q, bankId, bankName }));
-
-    const performSearch = async () => {
-        const revision = invalidateSearch();
+    // 关键词查询只检索当前已加载题库，不触发其他题库的下载。
+    const performSearch = () => {
+        invalidateSearch();
         if (appMode !== 'search') return;
-        setSearchStatus();
         setOcrStatus('');
+        if (bankLoading) {
+            setHeading();
+            showPlaceholder('正在加载所选题库…', '加载完成后将自动搜索。');
+            return;
+        }
         const raw = searchInput.value.trim().toLowerCase();
         if (!raw) {
             currentTokens = [];
@@ -334,60 +332,9 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         const tokens = [...new Set(raw.split(/\s+/).filter(Boolean))];
-        const type = currentFilterType;
-        const bankId = currentBankId;
         currentTokens = tokens;
-
-        if (searchScope.value !== 'all') {
-            displayResults(entriesForBank(QB, bankId, bankNameOf(bankId), type, tokens));
-            return;
-        }
-
-        const banks = bankList.slice();
-        setHeading();
-        showPlaceholder('正在搜索全部已注册题库…', '正在加载题库，请稍候。');
-        setSearchStatus('正在搜索 ' + banks.length + ' 个题库…');
-        const results = [];
-        const failed = [];
-        let loaded = 0;
-        // 分批加载，复用缓存和共享中的请求；过时的查询不再安排后续批次。
-        for (let offset = 0; offset < banks.length; offset += 3) {
-            if (!isSearchCurrent(revision)) return;
-            const group = await Promise.all(banks.slice(offset, offset + 3).map(async meta => {
-                try {
-                    const got = await getBank(meta);
-                    return { meta, got };
-                } catch (error) {
-                    return { meta, error };
-                }
-            }));
-            if (!isSearchCurrent(revision)) return;
-            for (const item of group) {
-                if (!item.got) {
-                    failed.push(bankNameOf(item.meta.id));
-                    continue;
-                }
-                loaded++;
-                results.push(...entriesForBank(item.got.arr, item.meta.id, bankNameOf(item.meta.id), type, tokens));
-            }
-        }
-
-        // 先展示命中题干较多的结果，再优先当前库；保留不同题库的重复题目以便比较答案。
-        const ranked = results.map((entry, order) => ({
-            entry, order,
-            stemHits: tokens.reduce((n, t) => n + Number(entry.q.question.toLowerCase().includes(t)), 0)
-        })).sort((a, b) => b.stemHits - a.stemHits
-            || Number(b.entry.bankId === bankId) - Number(a.entry.bankId === bankId)
-            || a.order - b.order).map(x => x.entry);
-        if (!isSearchCurrent(revision)) return;
-        if (!loaded) {
-            setHeading();
-            showPlaceholder('未能加载题库，请检查网络后重试。', '没有可用于本次搜索的数据。');
-        } else {
-            displayResults(ranked);
-        }
-        setSearchStatus('已搜索 ' + loaded + '/' + banks.length + ' 个题库'
-            + (failed.length ? '；以下题库加载失败（结果可能不完整）：' + failed.join('、') : '。'));
+        displayResults(QB.filter(q => (!currentFilterType || q.type === currentFilterType) &&
+            tokens.every(t => q.searchableText.includes(t))));
     };
 
     // 关键词只命中选项、没命中题干时，补一段命中的选项原文，
@@ -416,18 +363,16 @@ document.addEventListener('DOMContentLoaded', () => {
         setHeading(results.length);
         const shown = results.slice(0, RESULT_LIMIT);
         const frag = document.createDocumentFragment();
-        shown.forEach((entry, index) => {
-            const { q, bankName } = entry;
+        shown.forEach((q, index) => {
             const li = document.createElement('li');
             li.dataset.id = String(index);
-            visibleResults.set(li.dataset.id, { ...entry, li });
+            visibleResults.set(li.dataset.id, { q, li });
             li.setAttribute('role', 'option');
             li.setAttribute('aria-selected', 'false');
             const tail = q.question.length > 50 ? '…' : '';
             let html = '[' + esc(q.type) + '] ' + highlight(q.question.slice(0, 50), currentTokens) + tail;
             const snip = optionSnippet(q, currentTokens);
             if (snip) html += '<span class="hit-opt">　↳ ' + highlight(snip.slice(0, 46), currentTokens) + '</span>';
-            if (searchScope.value === 'all') html += '<span class="result-source">' + esc(bankName) + '</span>';
             li.innerHTML = html;
             frag.appendChild(li);
         });
@@ -457,7 +402,7 @@ document.addEventListener('DOMContentLoaded', () => {
             currentListItem.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
         const question = entry.q;
-        let detailsHtml = `<div class="result-source">题库：${esc(entry.bankName)} · ${esc(question.type)}</div><div class="question-text">${esc(question.question)}</div>`;
+        let detailsHtml = `<div class="question-text">${esc(question.question)}</div>`;
         if (question.options && question.options.length > 0) {
             detailsHtml += '<ul class="options-list">';
             question.options.forEach(option => {
@@ -561,6 +506,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (ocrBtn && ocrFile) {
         ocrBtn.addEventListener('click', () => {
+            if (bankLoading) { setOcrStatus('请等待所选题库加载完成。'); return; }
             if (navigator.onLine === false) { setOcrStatus('拍照搜题需要网络和 OCR 服务；离线时请使用关键词搜索。'); return; }
             ocrFile.click();
         });
@@ -569,12 +515,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const file = event.target.files && event.target.files[0];
             ocrFile.value = '';                       // 允许重复选同一张图
             if (!file) return;
-            if (appMode !== 'search') return;
+            if (appMode !== 'search' || bankLoading) return;
             ocrBtn.disabled = true;
             const revision = invalidateSearch();
-            // OCR 匹配器仍按当前库工作，不让跨库关键词搜索的状态产生误导。
-            searchScope.value = 'current';
-            setSearchStatus('拍照搜题范围：当前题库。');
             currentTokens = [];
             const manualTip = '请直接在上方输入框手动输入题目关键词搜索。';
             try {
@@ -616,7 +559,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     (autoSwitched ? '　（已自动切到「' + currentFilterType + '」）' : '') +
                     '　—— 已跳到答案，绿色为正确项。');
                 currentTokens = [];          // 拍照结果不沿用上一次搜索词做高亮
-                displayResults(matches.map(q => ({ q, bankId: currentBankId, bankName: bankNameOf(currentBankId) })));
+                displayResults(matches);
                 // 识别成功后直接滚到答案：优先对准绿色正确项 / 答案框，手机上免去手动下滑
                 requestAnimationFrame(() => {
                     if (!isSearchCurrent(revision)) return;
@@ -919,9 +862,9 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const setMode = (m) => {
+        if (bankLoading) return;
         invalidateSearch();
         setOcrStatus('');
-        setSearchStatus();
         if (appMode === m) return;
         if (m === 'practice') searchFilterType = currentFilterType;
         appMode = m;
@@ -1079,22 +1022,44 @@ document.addEventListener('DOMContentLoaded', () => {
     const loadBank = async (bankId) => {
         const meta = bankList.find(b => b.id === bankId);
         if (!meta) return;
+        const revision = ++bankLoadRevision;
         invalidateSearch();
         setOcrStatus('');
-        if (bankCache[bankId]) { applyBank(bankCache[bankId].arr, bankId, bankCache[bankId].name); return; }
+        if (bankCache[bankId]) {
+            bankLoading = false;
+            if (bankSelect) bankSelect.disabled = false;
+            if (modeToggleBtn) modeToggleBtn.disabled = false;
+            applyBank(bankCache[bankId].arr, bankId, bankCache[bankId].name);
+            return;
+        }
+        bankLoading = true;
         if (bankSelect) bankSelect.disabled = true;
-        setSearchStatus('正在加载题库：' + bankNameOf(bankId));
+        if (modeToggleBtn) modeToggleBtn.disabled = true;
+        if (bankInfo) bankInfo.textContent = '正在加载题库：' + bankNameOf(bankId);
+        if (appMode === 'search') {
+            setHeading();
+            showPlaceholder('正在加载所选题库…', '加载完成后将自动搜索。');
+        }
         try {
             const got = await getBank(meta);
+            if (revision !== bankLoadRevision) return;
+            bankLoading = false;
             const o = bankSelect && [...bankSelect.options].find(x => x.value === bankId);
             if (o) o.textContent = got.name;
             applyBank(got.arr, bankId, got.name);
         } catch (e) {
-            alert('题库加载失败：' + (e && e.message ? e.message : e));
-            if (bankSelect) bankSelect.value = currentBankId;   // 还原下拉
+            if (revision !== bankLoadRevision) return;
+            bankLoading = false;
+            if (bankSelect) bankSelect.value = currentBankId;
+            updateBankInfo(QB, bankNameOf(currentBankId));
             if (appMode === 'search') performSearch();
+            alert('题库加载失败：' + (e && e.message ? e.message : e));
         } finally {
-            if (bankSelect) bankSelect.disabled = false;
+            if (revision === bankLoadRevision) {
+                bankLoading = false;
+                if (bankSelect) bankSelect.disabled = false;
+                if (modeToggleBtn) modeToggleBtn.disabled = false;
+            }
         }
     };
 
@@ -1206,7 +1171,6 @@ document.addEventListener('DOMContentLoaded', () => {
         extra.forEach(b => bankList.push(b));
         renderBankOptions();
         prefetchBankNames();                    // 名字靠已有的预取逻辑补齐
-        if (appMode === 'search' && searchScope.value === 'all' && searchInput.value.trim()) performSearch();
         console.info('[题库发现] 补入 ' + extra.length + ' 个未注册题库：' + extra.map(b => b.file).join(', '));
     };
 
@@ -1214,13 +1178,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const debouncedSearch = debounce(revision => { if (isSearchCurrent(revision)) performSearch(); }, 200);
     searchInput.addEventListener('input', () => {
         const revision = invalidateSearch();
-        setSearchStatus();
         setOcrStatus('');
         setHeading();
         showPlaceholder('请稍候…', '正在更新搜索结果。');
         debouncedSearch(revision);
     });
-    searchScope.addEventListener('change', performSearch);
 
     // 初始化页面提示信息，不主动调用 performSearch()
     showPlaceholder('请在上方输入关键词开始搜索...', '输入关键词后，结果将在此显示。');

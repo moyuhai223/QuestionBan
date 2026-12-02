@@ -37,6 +37,8 @@ for item in "$SRC"/*; do
 done
 shopt -u nullglob
 rm -rf "$DEST/tess"        # 旧版离线模型目录已弃用，清掉省空间
+# 清理已移除的旧版网页功能文件；保留题库与其他部署资源。
+rm -f "$DEST/backup.js" "$DEST/manifest.webmanifest" "$DEST/assets/icon-192.png" "$DEST/assets/icon-512.png"
 
 # 自动重建题库注册表：扫描 database*.js，把题库名/题数写进 banks.js。
 # 新增题库只要把 database.<名>.js 放进仓库，重新部署即可，无需手改任何配置。

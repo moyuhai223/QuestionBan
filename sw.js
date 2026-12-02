@@ -2,11 +2,11 @@
 'use strict';
 const ROOT = new URL('./', self.registration.scope);
 const PREFIX = 'questionban-pwa:' + ROOT.href + ':';
-const SHELL = PREFIX + 'shell-v2';
+const SHELL = PREFIX + 'shell-v3';
 const BANKS = PREFIX + 'banks-v1';
 const INDEX = new URL('index.html', ROOT).href;
-const STATIC = new Set(['style.css', 'script.js', 'banks.js', 'database.js', 'pwa.js', 'backup.js', 'manifest.webmanifest', 'assets/icon-192.png', 'assets/icon-512.png']);
-const REQUIRED = ['style.css', 'script.js', 'banks.js', 'database.js', 'pwa.js', 'backup.js', 'manifest.webmanifest'];
+const STATIC = new Set(['style.css', 'script.js', 'banks.js', 'database.js', 'pwa.js']);
+const REQUIRED = [...STATIC];
 
 function relativePath(url) {
     if (url.origin !== ROOT.origin || !url.pathname.startsWith(ROOT.pathname)) return null;
@@ -26,7 +26,6 @@ function shellUrls(markup) {
         } catch (_) {}
     }
     for (const path of REQUIRED) if (!found.has(path)) throw new Error('Incomplete application shell: ' + path);
-    for (const path of ['assets/icon-192.png', 'assets/icon-512.png']) found.set(path, new URL(path, ROOT).href);
     return [...found.values()];
 }
 async function network(url, timeout = 8000) {

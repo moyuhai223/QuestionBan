@@ -13,7 +13,7 @@ const { chromium, webkit } = require('playwright');
 const ROOT = path.resolve(__dirname, '../..');
 const PREFIX = '/QuestionBan/';
 const mime = { '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8',
-    '.css':'text/css; charset=utf-8', '.webmanifest':'application/manifest+json', '.png':'image/png' };
+    '.css':'text/css; charset=utf-8' };
 function staticServer() {
     return http.createServer(async (req, res) => {
         try {
@@ -66,13 +66,26 @@ async function exercise(engine, name, mobile, base) {
         await page.locator('#resultsList li[data-id]').first().waitFor();
         const localSearchMs=Date.now()-searchStart;
         assert.ok((await page.locator('#resultsList li[data-id]').count())>0,'Keyword matches');
-        await page.locator('#searchScope').selectOption('all');
-        await page.waitForFunction(()=>/已搜索 \d+\/\d+ 个题库/.test(document.querySelector('#searchStatus').textContent));
-        const scopeText=await page.locator('#searchStatus').textContent();
-        const counts=scopeText.match(/已搜索 (\d+)\/(\d+)/);
-        assert.equal(counts[1],counts[2],'All registered banks loaded');
-        await page.locator('#resultsList li[data-id]').first().click();
-        assert.ok((await page.locator('#detailsContent .result-source').textContent()).includes('题库：'),'Bank source displayed');
+        // Compare results against the selected bank, and ensure removed controls are absent.
+        assert.equal(await page.locator('#searchScope, .backup-panel, #installAppBtn, link[rel="manifest"]').count(),0,'Removed controls and app manifest absent');
+        const expectedMatches = arr => arr.filter(q=>(q.question+' '+q.options.join(' ')).toLowerCase().includes('安全生产'));
+        const defaultCount=await page.evaluate(()=>questionBank.filter(q=>(q.question+' '+q.options.join(' ')).toLowerCase().includes('安全生产')).length);
+        await waitForText(page,'.results-panel h2','（'+defaultCount+'）');
+        const second=await page.evaluate(id=>QB_BANKS.find(b=>b.id!==id&&b.count>0),bank);
+        assert.ok(second,'Second bank registered');
+        const raw=await fs.readFile(path.join(ROOT,second.file),'utf8');
+        const arr=JSON.parse(raw.slice(raw.indexOf('['),raw.lastIndexOf(']')+1));
+        const matches=expectedMatches(arr);
+        await page.locator('#bankSelect').selectOption(second.id);
+        await page.waitForFunction(id=>document.querySelector('#bankSelect').value===id&&!document.querySelector('#bankSelect').disabled,second.id);
+        await waitForText(page,'.results-panel h2','（'+matches.length+'）');
+        if (matches.length) {
+            await page.locator('#resultsList li[data-id]').first().click();
+            assert.equal(await page.locator('#detailsContent .question-text').textContent(),matches[0].question,'Only selected bank question displayed');
+        }
+        await page.locator('#bankSelect').selectOption(bank);
+        await page.waitForFunction(id=>document.querySelector('#bankSelect').value===id&&!document.querySelector('#bankSelect').disabled,bank);
+        await waitForText(page,'.results-panel h2','（'+defaultCount+'）');
         await noHorizontalOverflow(page,name+' search');
         await page.locator('#modeToggleBtn').click();
         await page.locator('.filter-btn[data-type="多选题"]').click();
@@ -101,21 +114,6 @@ async function exercise(engine, name, mobile, base) {
         await page.locator('#modeToggleBtn').click();
         await waitForText(page,'#practiceProgress','已答 1');
         await page.locator('#modeToggleBtn').click();
-        await page.locator('.backup-panel summary').click();
-        const id=await page.evaluate(()=>questionBank[0].id);
-        const backup={format:'questionban.learning-backup',version:1,exportedAt:new Date().toISOString(),
-            selectedBankId:bank,wrongQuestions:[{bankId:bank,ids:[id]}]};
-        page.once('dialog',dialog=>dialog.accept());
-        await page.locator('#learningBackupFile').setInputFiles({name:'test-backup.json',mimeType:'application/json',
-            buffer:Buffer.from(JSON.stringify(backup))});
-        await waitForText(page,'#backupStatus','已合并备份');
-        const wrongIds=await page.evaluate(bankId=>JSON.parse(localStorage.getItem('qb_wrong_v1__'+bankId)||'[]'),bank);
-        assert.ok(wrongIds.includes(id),'Backup merged in actual localStorage');
-        const downloadPromise=page.waitForEvent('download');
-        await page.locator('#exportLearningBtn').click();
-        const downloaded=await downloadPromise;
-        assert.match(downloaded.suggestedFilename(),/^questionban-backup-.*\.json$/);
-        assert.equal(await downloaded.failure(),null,'Export succeeded');
         if (!mobile) {
             // Chromium verifies actual Service Worker and Cache Storage, not mocked requests.
             await page.waitForFunction(()=>!!navigator.serviceWorker.controller,null,{timeout:30000});

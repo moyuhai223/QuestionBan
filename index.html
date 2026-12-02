@@ -10,10 +10,8 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
 
-    <link rel="stylesheet" href="style.css?v=2.6">
-    <link rel="manifest" href="manifest.webmanifest?v=1">
+    <link rel="stylesheet" href="style.css?v=2.7">
     <meta name="theme-color" content="#2563eb">
-    <link rel="apple-touch-icon" href="assets/icon-192.png">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
 </head>
 <body>
@@ -42,30 +40,11 @@
         <div id="offlineControls" class="offline-controls" hidden>
             <span id="offlineStatus" role="status" aria-live="polite">正在准备离线模式…</span>
             <button type="button" id="offlineBankBtn" class="p-btn" disabled>下载当前题库</button>
-            <button type="button" id="installAppBtn" class="p-btn" hidden>安装应用</button>
         </div>
 
-        <details class="backup-panel">
-            <summary>学习数据备份</summary>
-            <div class="backup-actions">
-                <button type="button" id="exportLearningBtn" class="p-btn">导出备份</button>
-                <button type="button" id="importLearningBtn" class="p-btn">导入并合并</button>
-                <input id="learningBackupFile" type="file" accept=".json,application/json" hidden>
-            </div>
-            <p class="backup-note">备份本地错题记录；导入不会清空已有错题。练习进度保存在本机，当前 JSON 备份暂不包含练习会话。</p>
-            <p id="backupStatus" role="status" aria-live="polite"></p>
-        </details>
         <div id="searchView">
-            <div class="search-scope">
-                <label for="searchScope">搜索范围</label>
-                <select id="searchScope" class="bank-select" aria-label="搜索范围">
-                    <option value="current">当前题库</option>
-                    <option value="all">全部题库</option>
-                </select>
-                <span id="searchStatus" class="search-status" role="status" aria-live="polite"></span>
-            </div>
             <div class="search-box">
-                <input type="text" id="searchInput" placeholder="搜索…多个关键词用空格分隔" aria-label="搜索题目关键词">
+                <input type="text" id="searchInput" placeholder="搜索当前题库…多个关键词用空格分隔" aria-label="搜索题目关键词">
                 <button id="clearButton" aria-label="清空搜索">清空</button>
                 <button id="ocrBtn" title="拍照搜题 / 截图识别题目" aria-label="拍照或选择图片搜题">📷</button>
             </div>
@@ -122,9 +101,8 @@
         // 完全不想让页面联网发现题库时，取消下一行注释。
         // const QB_BANK_DISCOVER = false;
     </script>
-    <script src="script.js?v=5.6"></script>
-    <script src="pwa.js?v=1"></script>
-    <script src="backup.js?v=1"></script>
+    <script src="script.js?v=5.7"></script>
+    <script src="pwa.js?v=2"></script>
 
 </body>
 </html>

@@ -3,13 +3,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const panel = document.getElementById('offlineControls');
     const status = document.getElementById('offlineStatus');
     const download = document.getElementById('offlineBankBtn');
-    const install = document.getElementById('installAppBtn');
     const bank = document.getElementById('bankSelect');
     if (!panel || !bank || !('serviceWorker' in navigator) || !window.isSecureContext || !window.caches) return;
     panel.hidden = false;
     const root = new URL('./', location.href);
     const prefix = 'questionban-pwa:' + root.href + ':';
-    let registration, busy = false, installPrompt, revision = 0;
+    let registration, busy = false, revision = 0;
     const bankUrl = () => {
         const file = bank.dataset.bankFile;
         if (!file || !/^database[^/]*\.js$/i.test(file)) return null;
@@ -50,7 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
         reg.addEventListener('updatefound', () => observe(reg.installing));
         refresh();
     }).catch(() => {
-        status.textContent = '离线应用初始化失败；在线查询仍可使用。';
+        status.textContent = '网页离线模式初始化失败；在线查询仍可使用。';
     });
     download.addEventListener('click', async () => {
         const url = bankUrl();
@@ -74,18 +73,5 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) {}
         finally { busy = false; refresh(result); }
     });
-    window.addEventListener('beforeinstallprompt', event => {
-        event.preventDefault();
-        installPrompt = event;
-        install.hidden = false;
-    });
-    install.addEventListener('click', async () => {
-        if (!installPrompt) return;
-        const prompt = installPrompt;
-        installPrompt = null;
-        install.hidden = true;
-        try { await prompt.prompt(); } catch (_) {}
-    });
-    window.addEventListener('appinstalled', () => { installPrompt = null; install.hidden = true; });
     refresh();
 });

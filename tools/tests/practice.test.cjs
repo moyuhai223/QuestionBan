@@ -43,7 +43,6 @@ async function runPracticeTests(source) {
             click(){if(!this.disabled && this.events.click)this.events.click({target:this});}
         }
         const el = id => {if(!elements.has(id))elements.set(id,new Element(id));return elements.get(id);};
-        el('searchScope').value='current';
         const filterButtons = ['', '单选题', '多选题', '判断题'].map(type=>{const b=new Element('button');b.dataset.type=type;return b;});
         const doc = {getElementById:el,querySelector:el,querySelectorAll:sel=>sel==='.filter-btn'?filterButtons:[],
             createElement:tag=>new Element(tag),createDocumentFragment:()=>new Element('fragment'),

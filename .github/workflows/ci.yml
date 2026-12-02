@@ -28,15 +28,12 @@ jobs:
           node --check script.js
           node --check sw.js
           node --check pwa.js
-          node --check backup.js
       - name: Search regression tests
         run: node tools/tests/search.test.cjs
       - name: Practice session regression tests
         run: node tools/tests/practice.test.cjs
       - name: Offline cache regression tests
         run: node tools/tests/pwa.test.cjs
-      - name: Local backup regression tests
-        run: node tools/tests/backup.test.cjs
       - name: Bank schema and answer validation
         run: node tools/tests/validate-banks.cjs
 
@@ -71,44 +68,3 @@ jobs:
         run: npx playwright install --with-deps chromium webkit
       - name: Browser regression and offline smoke tests
         run: node tools/tests/browser.test.cjs
-
-  # One-time annotated tag publication for the explicitly requested release.
-  # It cannot run on PRs, unrelated commits, or manual reruns of another commit.
-  tag_v2_4:
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'release: v2.4'
-    needs: [frontend, ocr, browser]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-      - name: Publish annotated v2.4 tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag=v2.4
-          git fetch --tags origin
-          if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
-            test "$(git rev-list -n 1 "$tag")" = "$GITHUB_SHA"
-            echo "Tag already points to this release commit."
-            exit 0
-          fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git tag -a "$tag" "$GITHUB_SHA" -F - <<'NOTES'
-          v2.4 搜索、离线学习与稳定性升级
-
-          - OCR 上传限制、有界并发、超时及异常保护。
-          - 全题型与跨题库关键词搜索、来源标识及异步竞态保护。
-          - PWA 应用安装、按需离线题库与隔离缓存。
-          - 本地错题备份导入导出及安全合并。
-          - 按题库和题型断点续练、乱序选项及多选草稿恢复。
-          - 自动化数据校验、HTTP 回归及桌面/移动浏览器测试。
-
-          真实 OCR 模型、服务器吞吐量和物理手机兼容性仍需实测。
-          NOTES
-          git push origin "refs/tags/$tag"

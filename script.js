@@ -134,7 +134,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let appMode = 'search';                       // 'search' | 'practice'
     // 练习模式状态
     let practiceList = [], practiceIndex = 0;
-    const practiceState = {};                     // id -> { picked, correct }
+    const practiceState = Object.create(null); // id -> { picked, correct }
+    const practiceDrafts = Object.create(null); // 多选题未提交的选择
+    let searchFilterType = ''; // 查询筛选与练习筛选独立
     let sess = { answered: 0, correct: 0 };
     // 题库选择 + 按题库隔离的错题本（不同题库题号都从 1 起，必须分键存）
     // bankList 由 tools/build_banks.py 扫描 database*.js 自动生成（banks.js）。
@@ -218,9 +220,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (header) {
                 header.classList.add('hidden');
             }
+            if (button.dataset.type === currentFilterType) return;
             setFilterType(button.dataset.type);
-            if (appMode === 'practice') startPractice();   // 练习模式下切题型=换练习范围
-            else performSearch();                           // 查询模式下执行搜索
+            if (appMode === 'practice') resumePractice(false); // 每个题库/题型独立续练
+            else performSearch();
         });
     });
 
@@ -633,6 +636,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const practiceView = document.getElementById('practiceView');
     const modeToggleBtn = document.getElementById('modeToggleBtn');
     const pProgress = document.getElementById('practiceProgress');
+    const pSaveStatus = document.getElementById('practiceSaveStatus');
     const pQ = document.getElementById('practiceQ');
     const pOptions = document.getElementById('practiceOptions');
     const pSubmit = document.getElementById('practiceSubmit');
@@ -653,36 +657,175 @@ document.addEventListener('DOMContentLoaded', () => {
     // 每题的展示视图：opts=[{letter,text}]、correct=正确字母集合。
     // 判断题固定 √/×；开「选项乱序」时把选项内容打乱、重新编号 A/B/C…、重算正确字母。
     // 视图按题 id 缓存，保证同一题前后多次渲染（含锁定回看）顺序一致。
-    const viewMap = {};
-    const buildView = (q) => {
+    const viewMap = Object.create(null);
+    const clearObject = obj => Object.keys(obj).forEach(k => delete obj[k]);
+    const TYPES = ['', '单选题', '多选题', '判断题'];
+    const practiceKey = (id, type) => 'qb_practice_v1__' + JSON.stringify([id, type]);
+    const lastPracticeKey = id => 'qb_practice_last_v1__' + id;
+    const memorySessions = new Map();
+    const memoryTypes = new Map();
+    const fingerprints = new WeakMap();
+    let sessionSettings = null;
+    let sessionNotice = '';
+
+    // 每个库独立计算内容指纹；题目/答案/顺序变更后不按旧题号恢复。
+    const fingerprint = arr => {
+        if (fingerprints.has(arr)) return fingerprints.get(arr);
+        const content = JSON.stringify(arr.map(q => [q.id, q.type, q.question, q.options, q.answer]));
+        let h = 2166136261;
+        for (let i = 0; i < content.length; i++) h = Math.imul(h ^ content.charCodeAt(i), 16777619);
+        const value = content.length + ':' + (h >>> 0).toString(16);
+        fingerprints.set(arr, value);
+        return value;
+    };
+    const settings = () => ({ shuffle: !!pShuffle.checked, optionShuffle: !!pOptShuffle.checked, wrongOnly: !!pWrongOnly.checked });
+    const applySettings = s => { pShuffle.checked = s.shuffle; pOptShuffle.checked = s.optionShuffle; pWrongOnly.checked = s.wrongOnly; };
+    const validSettings = s => s && ['shuffle', 'optionShuffle', 'wrongOnly'].every(k => typeof s[k] === 'boolean');
+    const validOrder = (order, n) => Array.isArray(order) && order.length === n &&
+        new Set(order).size === n && order.every(i => Number.isInteger(i) && i >= 0 && i < n);
+    const buildView = (q, optionShuffle = pOptShuffle.checked, savedOrder = null) => {
         if (q.type === '判断题') {
-            return { opts: [{ letter: '√', text: '正确（√）' }, { letter: '×', text: '错误（×）' }], correct: new Set([q.answer]) };
+            return { opts: [{ letter: '√', text: '正确（√）' }, { letter: '×', text: '错误（×）' }], correct: new Set([q.answer]), order: null };
         }
         const ansSet = new Set(q.answer.split(''));
-        if (!pOptShuffle.checked) {
-            return { opts: q.options.map(o => ({ letter: o.trim().charAt(0), text: o })), correct: ansSet };
+        if (!optionShuffle) {
+            return { opts: q.options.map(o => ({ letter: o.trim().charAt(0), text: o })), correct: ansSet, order: null };
         }
         const items = q.options.map(o => ({ orig: o.trim().charAt(0), text: o.replace(/^\s*[A-Fa-f]\s*[.．、:：]?\s*/, '') }));
-        const order = shuffleArr(items.map((_, i) => i));
+        const order = savedOrder || shuffleArr(items.map((_, i) => i));
         const opts = [], correct = new Set();
         order.forEach((idx, pos) => {
             const L = String.fromCharCode(65 + pos);
             opts.push({ letter: L, text: L + '. ' + items[idx].text });
             if (ansSet.has(items[idx].orig)) correct.add(L);
         });
-        return { opts, correct };
+        return { opts, correct, order };
     };
-    const getView = (q) => (viewMap[q.id] || (viewMap[q.id] = buildView(q)));
+    const getView = q => (viewMap[q.id] || (viewMap[q.id] = buildView(q)));
+    const answerCorrect = (view, picked) => {
+        const letters = Array.isArray(picked) ? picked : [picked];
+        return letters.length === view.correct.size && letters.every(l => view.correct.has(l));
+    };
+    const saveStatus = message => { if (pSaveStatus) pSaveStatus.textContent = message; };
+
+    const persistPractice = () => {
+        const key = practiceKey(currentBankId, currentFilterType);
+        const snapshot = {
+            version: 1, bankId: currentBankId, type: currentFilterType, fingerprint: fingerprint(QB),
+            settings: settings(), ids: practiceList.map(q => q.id), index: practiceIndex,
+            answers: Object.entries(practiceState).map(([id, s]) => [Number(id), s.picked]),
+            drafts: Object.entries(practiceDrafts).map(([id, letters]) => [Number(id), letters]),
+            orders: Object.entries(viewMap).filter(([, v]) => v.order).map(([id, v]) => [Number(id), v.order]),
+            savedAt: new Date().toISOString()
+        };
+        const encoded = JSON.stringify(snapshot);
+        memorySessions.set(key, encoded);
+        memoryTypes.set(currentBankId, currentFilterType);
+        const saved = LS.set(key, encoded);
+        const lastSaved = LS.set(lastPracticeKey(currentBankId), currentFilterType);
+        saveStatus((sessionNotice ? sessionNotice + ' · ' : '') +
+            (saved && lastSaved ? '练习进度已保存至本机' : '存储不可用或已满；本次进度仅保留在当前页面'));
+        sessionNotice = '';
+    };
+
+    const restorePractice = () => {
+        const key = practiceKey(currentBankId, currentFilterType);
+        const raw = memorySessions.has(key) ? memorySessions.get(key) : LS.get(key);
+        if (!raw) return false;
+        try {
+            const s = JSON.parse(raw);
+            if (!s || s.version !== 1 || s.bankId !== currentBankId || s.type !== currentFilterType ||
+                s.fingerprint !== fingerprint(QB) || !validSettings(s.settings) ||
+                !Array.isArray(s.ids) || !s.ids.length || s.ids.length > QB.length ||
+                new Set(s.ids).size !== s.ids.length || !Number.isInteger(s.index) ||
+                s.index < 0 || s.index >= s.ids.length) throw new Error('session');
+            const byId = new Map(QB.filter(q => (!currentFilterType || q.type === currentFilterType) && q.answer).map(q => [q.id, q]));
+            const list = s.ids.map(id => byId.get(id));
+            if (list.some(q => !q)) throw new Error('missing question');
+            const pool = new Map(list.map(q => [q.id, q]));
+            const views = Object.create(null), answered = Object.create(null), drafts = Object.create(null);
+            const pairs = (rows, consume) => {
+                if (!Array.isArray(rows) || rows.length > list.length) throw new Error('records');
+                const seen = new Set();
+                for (const row of rows) {
+                    if (!Array.isArray(row) || row.length !== 2 || !pool.has(row[0]) || seen.has(row[0])) throw new Error('record');
+                    seen.add(row[0]); consume(pool.get(row[0]), row[1]);
+                }
+            };
+            pairs(s.orders, (q, order) => {
+                if (!s.settings.optionShuffle || q.type === '判断题' || !validOrder(order, q.options.length)) throw new Error('order');
+                views[q.id] = buildView(q, true, order);
+            });
+            const checkedView = q => {
+                if (views[q.id]) return views[q.id];
+                if (s.settings.optionShuffle && q.type !== '判断题') throw new Error('missing order');
+                return (views[q.id] = buildView(q, false));
+            };
+            const validatePicked = (q, picked, draft) => {
+                const multi = q.type === '多选题';
+                if ((multi && !Array.isArray(picked)) || (!multi && typeof picked !== 'string') ||
+                    (draft && !multi)) throw new Error('choice');
+                const letters = multi ? picked : [picked];
+                const view = checkedView(q);
+                const valid = new Set(view.opts.map(o => o.letter));
+                if ((!draft && !letters.length) || new Set(letters).size !== letters.length ||
+                    !letters.every(l => valid.has(l))) throw new Error('invalid choice');
+                return view;
+            };
+            pairs(s.answers, (q, picked) => {
+                const view = validatePicked(q, picked, false);
+                answered[q.id] = { picked, correct: answerCorrect(view, picked) };
+            });
+            pairs(s.drafts, (q, picked) => {
+                if (answered[q.id]) throw new Error('answered draft');
+                validatePicked(q, picked, true);
+                drafts[q.id] = picked.slice();
+            });
+            // 全部校验通过后再替换运行状态，绝不按外部数据篡改错题本或判分。
+            applySettings(s.settings);
+            sessionSettings = settings();
+            practiceList = list;
+            practiceIndex = s.index;
+            clearObject(practiceState); clearObject(practiceDrafts); clearObject(viewMap);
+            Object.assign(practiceState, answered); Object.assign(practiceDrafts, drafts); Object.assign(viewMap, views);
+            sess = { answered: Object.keys(answered).length, correct: Object.values(answered).filter(st => st.correct).length };
+            sessionNotice = '已恢复上次练习';
+            renderPractice();
+            return true;
+        } catch (_) {
+            sessionNotice = '旧进度不兼容或题库已更新，已重新开始';
+            return false;
+        }
+    };
 
     const startPractice = () => {
+        sessionSettings = settings();
         let pool = QB.filter(q => (!currentFilterType || q.type === currentFilterType) && q.answer);
         if (pWrongOnly.checked) pool = pool.filter(q => wrongSet.has(q.id));
         practiceList = pShuffle.checked ? shuffleArr(pool.slice()) : pool.slice();
         practiceIndex = 0;
-        for (const k in practiceState) delete practiceState[k];
-        for (const k in viewMap) delete viewMap[k];     // 重新洗牌选项
+        clearObject(practiceState); clearObject(practiceDrafts); clearObject(viewMap);
         sess = { answered: 0, correct: 0 };
         renderPractice();
+    };
+    const resumePractice = (restoreType = true) => {
+        if (restoreType) {
+            const last = memoryTypes.has(currentBankId) ? memoryTypes.get(currentBankId) : LS.get(lastPracticeKey(currentBankId));
+            if (TYPES.includes(last)) setFilterType(last);
+        }
+        if (!restorePractice()) startPractice();
+    };
+    const hasProgress = () => practiceIndex > 0 || sess.answered > 0 || Object.values(practiceDrafts).some(a => a.length);
+    const restartPractice = () => {
+        if (hasProgress() && !confirm('重新开始将替换当前题库与题型的练习进度，继续吗？')) return;
+        startPractice();
+    };
+    const changePracticeSettings = () => {
+        if (hasProgress() && !confirm('修改练习设置需要重新开始当前题型，是否继续？')) {
+            if (sessionSettings) applySettings(sessionSettings);
+            return;
+        }
+        startPractice();
     };
 
     const showFeedback = (q, st) => {
@@ -703,9 +846,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!total) {
             pProgress.textContent = '';
             pQ.textContent = pWrongOnly.checked
-                ? '错题本里暂时没有「' + currentFilterType + '」，先去做题或取消「只练错题」。'
+                ? '错题本里暂时没有「' + (currentFilterType || '全部题型') + '」的错题，先去做题或取消「只练错题」。'
                 : '该题型暂无题目。';
             pPrev.disabled = pNext.disabled = true;
+            persistPractice();
             return;
         }
         const rate = sess.answered ? Math.round(sess.correct / sess.answered * 100) : 0;
@@ -720,7 +864,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const st = practiceState[q.id];                     // 已答状态(锁定)或 undefined
         const view = getView(q);
         view.opts.forEach(o => {
-            const div = document.createElement('div');
+            const div = document.createElement('button');
+            div.type = 'button';
             div.dataset.letter = o.letter;
             div.textContent = o.text;
             div.className = 'p-opt';
@@ -728,20 +873,34 @@ document.addEventListener('DOMContentLoaded', () => {
                 const inPick = Array.isArray(st.picked) ? st.picked.includes(o.letter) : st.picked === o.letter;
                 if (view.correct.has(o.letter)) div.classList.add('p-correct');
                 else if (inPick) div.classList.add('p-wrong');
+                div.disabled = true;
             } else {
+                if (isMulti) {
+                    const picked = (practiceDrafts[q.id] || []).includes(o.letter);
+                    div.classList.toggle('p-sel', picked);
+                    div.setAttribute('aria-pressed', String(picked));
+                }
                 div.addEventListener('click', () => {
-                    if (isMulti) div.classList.toggle('p-sel');
-                    else recordAndLock(q, o.letter, view.correct.has(o.letter));
+                    if (!isMulti) { recordAndLock(q, o.letter, view.correct.has(o.letter)); return; }
+                    const chosen = new Set(practiceDrafts[q.id] || []);
+                    if (chosen.has(o.letter)) chosen.delete(o.letter); else chosen.add(o.letter);
+                    practiceDrafts[q.id] = [...chosen];
+                    div.classList.toggle('p-sel', chosen.has(o.letter));
+                    div.setAttribute('aria-pressed', String(chosen.has(o.letter)));
+                    persistPractice();
                 });
             }
             pOptions.appendChild(div);
         });
         if (isMulti && !st) pSubmit.style.display = '';
         if (st) showFeedback(q, st);
+        persistPractice();
     };
 
     function recordAndLock(q, picked, correct) {
+        if (practiceState[q.id]) return;
         practiceState[q.id] = { picked, correct };
+        delete practiceDrafts[q.id];
         sess.answered++;
         if (correct) { sess.correct++; wrongSet.delete(q.id); }
         else wrongSet.add(q.id);
@@ -752,7 +911,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const submitMulti = () => {
         const q = practiceList[practiceIndex];
         if (!q || practiceState[q.id]) return;
-        const picked = [...pOptions.querySelectorAll('.p-sel')].map(d => d.dataset.letter).sort();
+        const picked = (practiceDrafts[q.id] || []).slice().sort();
         if (!picked.length) { pFeedback.textContent = '请至少选择一个选项'; pFeedback.className = 'practice-feedback bad'; return; }
         const corr = [...getView(q).correct].sort();
         const correct = picked.length === corr.length && picked.every((l, i) => l === corr[i]);
@@ -763,6 +922,8 @@ document.addEventListener('DOMContentLoaded', () => {
         invalidateSearch();
         setOcrStatus('');
         setSearchStatus();
+        if (appMode === m) return;
+        if (m === 'practice') searchFilterType = currentFilterType;
         appMode = m;
         if (m === 'practice') {
             searchView.style.display = 'none';
@@ -772,8 +933,9 @@ document.addEventListener('DOMContentLoaded', () => {
             modeToggleBtn.setAttribute('aria-pressed', 'true');
             modeToggleBtn.classList.add('active');
             if (header) header.classList.add('hidden');
-            startPractice();
+            resumePractice();
         } else {
+            setFilterType(searchFilterType);
             practiceView.style.display = 'none';
             searchView.style.display = '';
             modeToggleBtn.innerHTML = '📝';
@@ -789,10 +951,10 @@ document.addEventListener('DOMContentLoaded', () => {
         pPrev.addEventListener('click', () => { if (practiceIndex > 0) { practiceIndex--; renderPractice(); } });
         pNext.addEventListener('click', () => { if (practiceIndex < practiceList.length - 1) { practiceIndex++; renderPractice(); } });
         pSubmit.addEventListener('click', submitMulti);
-        pRestart.addEventListener('click', startPractice);
-        pShuffle.addEventListener('change', startPractice);
-        pOptShuffle.addEventListener('change', startPractice);
-        pWrongOnly.addEventListener('change', startPractice);
+        pRestart.addEventListener('click', restartPractice);
+        pShuffle.addEventListener('change', changePracticeSettings);
+        pOptShuffle.addEventListener('change', changePracticeSettings);
+        pWrongOnly.addEventListener('change', changePracticeSettings);
         pClearWrong.addEventListener('click', () => {
             if (!wrongSet.size) { pFeedback.textContent = '错题本已是空的'; pFeedback.className = 'practice-feedback'; return; }
             if (!confirm('确定清空错题本（共 ' + wrongSet.size + ' 题）？')) return;
@@ -908,7 +1070,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateBankInfo(arr, name || bankNameOf(bankId));
         currentTokens = [];
         if (appMode === 'practice') {
-            startPractice();
+            resumePractice();
         } else {
             performSearch();
         }

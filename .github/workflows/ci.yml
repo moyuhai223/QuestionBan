@@ -31,6 +31,8 @@ jobs:
           node --check backup.js
       - name: Search regression tests
         run: node tools/tests/search.test.cjs
+      - name: Practice session regression tests
+        run: node tools/tests/practice.test.cjs
       - name: Offline cache regression tests
         run: node tools/tests/pwa.test.cjs
       - name: Local backup regression tests

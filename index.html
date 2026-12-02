@@ -10,7 +10,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
 
-    <link rel="stylesheet" href="style.css?v=2.3">
+    <link rel="stylesheet" href="style.css?v=2.4">
     <link rel="manifest" href="manifest.webmanifest?v=1">
     <meta name="theme-color" content="#2563eb">
     <link rel="apple-touch-icon" href="assets/icon-192.png">
@@ -45,6 +45,16 @@
             <button type="button" id="installAppBtn" class="p-btn" hidden>安装应用</button>
         </div>
 
+        <details class="backup-panel">
+            <summary>学习数据备份</summary>
+            <div class="backup-actions">
+                <button type="button" id="exportLearningBtn" class="p-btn">导出备份</button>
+                <button type="button" id="importLearningBtn" class="p-btn">导入并合并</button>
+                <input id="learningBackupFile" type="file" accept=".json,application/json" hidden>
+            </div>
+            <p class="backup-note">备份本地错题记录；导入不会清空已有错题。不包含未保存的当前练习进度。</p>
+            <p id="backupStatus" role="status" aria-live="polite"></p>
+        </details>
         <div id="searchView">
             <div class="search-scope">
                 <label for="searchScope">搜索范围</label>
@@ -111,8 +121,9 @@
         // 完全不想让页面联网发现题库时，取消下一行注释。
         // const QB_BANK_DISCOVER = false;
     </script>
-    <script src="script.js?v=5.4"></script>
+    <script src="script.js?v=5.5"></script>
     <script src="pwa.js?v=1"></script>
+    <script src="backup.js?v=1"></script>
 
 </body>
 </html>

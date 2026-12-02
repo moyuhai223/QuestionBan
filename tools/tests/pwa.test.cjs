@@ -21,7 +21,7 @@ async function runPwaTests(source, URLImpl) {
         keys: async () => [...storage.keys()],
         delete: async name => storage.delete(name)
     };
-    const page = version => ['style.css', 'script.js', 'banks.js', 'database.js', 'pwa.js', 'manifest.webmanifest']
+    const page = version => ['style.css', 'script.js', 'banks.js', 'database.js', 'pwa.js', 'backup.js', 'manifest.webmanifest']
         .map(path => '<script src="' + path + '?v=' + version + '"></script>').join('');
     const bank = 'const questionBank = [{"id":1,"type":"判断题","question":"测试","options":[],"answer":"√"}];';
     let version = 1, failScript = false;

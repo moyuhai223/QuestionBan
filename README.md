@@ -174,3 +174,7 @@ const QB_BANK_DISCOVER = false;        // 完全关闭运行期发现
 通过 HTTPS（或 localhost）访问新版页面，首次联网打开时会下载应用界面和默认题库。切换题库后可使用「下载当前题库」检查或保存该版本；浏览器支持时可选择「安装应用」或通过浏览器菜单添加到主屏幕。断网后支持已下载题库的查询、练习和本地错题本；跨库搜索只返回已可加载的题库，并提示未加载成功的题库。OCR 仍需要联网及有效后端。题库内容指纹更新后请联网重新下载相应版本，不会静默使用不匹配的旧版本。离线缓存可能因浏览器配额/清理被移除，建议保留联网备份。清理缓存功能只清理本应用的 PWA 缓存，不删除本地学习数据。
 
 自动化检查：`node tools/tests/search.test.cjs`、`node tools/tests/pwa.test.cjs`、`node tools/tests/validate-banks.cjs`，以及 `python -m unittest discover -s server/tests -v`（需安装 numpy 和 opencv-python-headless）。
+
+### 本地学习数据备份
+
+页面「学习数据备份」支持导出版本化 JSON 文件并导入合并。备份只包括当前已持久化的按题库隔离错题记录和题库选择，不读取其他站点的存储，也不发送到网络。导入先检查格式和数量并显示新增记录预览，确认后合并、不删除已有记录；仅当没有本地题库选择且备份题库已注册时恢复其选择。当前未保存练习状态不在备份范围内。可在 PWA 离线状态下使用。验证命令：`node tools/tests/backup.test.cjs`。

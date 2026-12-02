@@ -163,6 +163,8 @@ document.addEventListener('DOMContentLoaded', () => {
         catch (e) { wrongSet = new Set(); }
     };
     loadWrong(currentBankId);
+    // 导入只更新已保存的错题集合，不打断正在进行的练习。
+    document.addEventListener('questionban:backup-restored', () => loadWrong(currentBankId));
 
     // --- 事件监听 ---
     toggleViewBtn.addEventListener('click', () => {

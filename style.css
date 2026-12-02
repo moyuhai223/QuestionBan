@@ -663,3 +663,10 @@ mark {
 .offline-controls[hidden], .offline-controls button[hidden] { display: none; }
 #offlineStatus { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
 .offline-controls button { white-space: normal; }
+
+/* 本地学习数据备份 */
+.backup-panel { margin: 0 0 14px; color: var(--text); font-size: .88rem; }
+.backup-panel summary { cursor: pointer; color: var(--primary); padding: 6px 0; }
+.backup-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0 0; }
+.backup-note, #backupStatus { color: var(--dim); margin: 8px 0; overflow-wrap: anywhere; }
+#backupStatus:empty { display: none; }

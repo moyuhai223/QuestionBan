@@ -182,16 +182,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const clearCacheBtn = document.getElementById('clearCacheBtn');
     if (clearCacheBtn) {
         clearCacheBtn.addEventListener('click', async () => {
+            if (navigator.onLine === false) { alert('请联网后清理缓存，避免无法重新打开应用。'); return; }
             clearCacheBtn.disabled = true;
             clearCacheBtn.innerHTML = '⏳';
             try {
+                const scope = new URL('./', location.href).href;
                 if ('serviceWorker' in navigator) {
                     const regs = await navigator.serviceWorker.getRegistrations();
-                    await Promise.all(regs.map(r => r.unregister()));
+                    await Promise.all(regs.filter(r => r.scope === scope).map(r => r.unregister()));
                 }
                 if (window.caches && caches.keys) {
                     const keys = await caches.keys();
-                    await Promise.all(keys.map(k => caches.delete(k)));
+                    await Promise.all(keys.filter(k => k.startsWith('questionban-pwa:' + scope + ':')).map(k => caches.delete(k)));
                 }
             } catch (e) { /* 忽略，继续强制刷新 */ }
             // 加一次性参数绕过缓存，重新拉取最新页面与资源
@@ -553,7 +555,10 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     if (ocrBtn && ocrFile) {
-        ocrBtn.addEventListener('click', () => ocrFile.click());
+        ocrBtn.addEventListener('click', () => {
+            if (navigator.onLine === false) { setOcrStatus('拍照搜题需要网络和 OCR 服务；离线时请使用关键词搜索。'); return; }
+            ocrFile.click();
+        });
 
         ocrFile.addEventListener('change', async (event) => {
             const file = event.target.files && event.target.files[0];
@@ -893,7 +898,11 @@ document.addEventListener('DOMContentLoaded', () => {
         currentBankId = bankId;
         loadWrong(bankId);
         LS.set(BANK_KEY, bankId);
-        if (bankSelect) bankSelect.value = bankId;
+        if (bankSelect) {
+            bankSelect.value = bankId;
+            const meta = bankList.find(b => b.id === bankId);
+            bankSelect.dataset.bankFile = meta ? meta.file : '';
+        }
         updateBankInfo(arr, name || bankNameOf(bankId));
         currentTokens = [];
         if (appMode === 'practice') {
@@ -1053,6 +1062,11 @@ document.addEventListener('DOMContentLoaded', () => {
     showPlaceholder('请在上方输入关键词开始搜索...', '输入关键词后，结果将在此显示。');
 
     // 载入起始题库（默认库走内存，记忆的非默认库则 fetch），并显示当前题库信息
+    if (bankSelect) {
+        const meta = bankList.find(b => b.id === currentBankId);
+        bankSelect.dataset.bankFile = meta ? meta.file : '';
+    }
+    updateBankInfo(QB, bankNameOf(currentBankId));
     loadBank(initialBankId);
 
     // 运行期发现放在最后，不阻塞首屏；失败也无所谓

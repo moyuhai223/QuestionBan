@@ -35,7 +35,7 @@ DEFAULT_ORDER = 999
 RE_NAME = re.compile(r'questionBankName\s*=\s*["\']([^"\']+)["\']')
 RE_ID = re.compile(r'questionBankId\s*=\s*["\']([^"\']+)["\']')
 RE_ORDER = re.compile(r'questionBankOrder\s*=\s*(\d+)')
-RE_BANKS_VER = re.compile(r'(banks\.js\?v=)[0-9A-Za-z_.-]+')
+RE_BANKS_VER = re.compile(r'((?:banks|database)\.js\?v=)[0-9A-Za-z_.-]+')
 
 
 def read_text(path):
@@ -44,7 +44,7 @@ def read_text(path):
 
 
 def stamp_index(index_path, ver):
-    """把 index.html 里 banks.js?v=xxx 换成内容指纹，返回是否改动。
+    """把 index.html 里 banks.js/database.js 的版本号换成内容指纹，返回是否改动。
 
     换行符原样保留（newline=''），避免在 Windows 上把 CRLF 洗成 LF 造成整文件 diff。
     """
@@ -192,7 +192,7 @@ def build(src_dir, out_path, quiet=False, stamp=False, index_path=None):
         idx = index_path or os.path.join(src_dir, 'index.html')
         if os.path.isfile(idx):
             if stamp_index(idx, ver):
-                log('✔ 已更新 index.html 的 banks.js 版本号 → %s' % ver)
+                log('✔ 已更新 index.html 的题库版本号 → %s' % ver)
             else:
                 log('  index.html 的 banks.js 版本号已是 %s，无需改动' % ver)
         else:
@@ -207,7 +207,7 @@ def main():
     ap.add_argument('--src', default=root, help='题库所在目录（默认仓库根目录）')
     ap.add_argument('--out', default=None, help='输出路径（默认 <src>/banks.js）')
     ap.add_argument('--stamp-index', action='store_true',
-                    help='同时把 index.html 里 banks.js?v= 换成内容指纹，避免浏览器缓存旧注册表')
+                    help='同时把 index.html 里的题库版本号换成内容指纹，避免浏览器缓存旧注册表')
     ap.add_argument('--index', default=None, help='index.html 路径（默认 <src>/index.html）')
     ap.add_argument('--quiet', action='store_true')
     args = ap.parse_args()

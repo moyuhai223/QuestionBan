@@ -24,9 +24,14 @@ jobs:
         with:
           node-version: '22'
       - name: JavaScript syntax
-        run: node --check script.js
+        run: |
+          node --check script.js
+          node --check sw.js
+          node --check pwa.js
       - name: Search regression tests
         run: node tools/tests/search.test.cjs
+      - name: Offline cache regression tests
+        run: node tools/tests/pwa.test.cjs
       - name: Bank schema and answer validation
         run: node tools/tests/validate-banks.cjs
 

@@ -649,3 +649,17 @@ mark {
     .seg { max-width: 100%; flex-wrap: wrap; }
     .filter-btn { padding: 7px 12px; }
 }
+
+/* 离线题库与 PWA 安装 */
+.offline-controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 8px 0 12px;
+    font-size: .85rem;
+    color: var(--dim);
+}
+.offline-controls[hidden], .offline-controls button[hidden] { display: none; }
+#offlineStatus { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
+.offline-controls button { white-space: normal; }

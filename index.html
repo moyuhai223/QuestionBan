@@ -10,7 +10,10 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
 
-    <link rel="stylesheet" href="style.css?v=2.2">
+    <link rel="stylesheet" href="style.css?v=2.3">
+    <link rel="manifest" href="manifest.webmanifest?v=1">
+    <meta name="theme-color" content="#2563eb">
+    <link rel="apple-touch-icon" href="assets/icon-192.png">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
 </head>
 <body>
@@ -36,6 +39,11 @@
         </div>
 
         <div id="bankInfo" class="bank-info"></div>
+        <div id="offlineControls" class="offline-controls" hidden>
+            <span id="offlineStatus" role="status" aria-live="polite">正在准备离线模式…</span>
+            <button type="button" id="offlineBankBtn" class="p-btn" disabled>下载当前题库</button>
+            <button type="button" id="installAppBtn" class="p-btn" hidden>安装应用</button>
+        </div>
 
         <div id="searchView">
             <div class="search-scope">
@@ -93,7 +101,7 @@
         </div>
     </div>
 
-    <script src="database.js?v=2.8"></script>
+    <script src="database.js?v=4f60d0f256"></script>
     <script src="banks.js?v=4f60d0f256"></script>
     <script>
         // 题库自动发现的可选项（一般不用动）：
@@ -103,7 +111,8 @@
         // 完全不想让页面联网发现题库时，取消下一行注释。
         // const QB_BANK_DISCOVER = false;
     </script>
-    <script src="script.js?v=5.3"></script>
+    <script src="script.js?v=5.4"></script>
+    <script src="pwa.js?v=1"></script>
 
 </body>
 </html>

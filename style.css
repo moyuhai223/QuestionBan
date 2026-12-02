@@ -678,3 +678,12 @@ mark {
 .p-opt.p-correct:disabled:hover { background: var(--ok-bg); border-color: var(--ok-border); }
 .p-opt.p-wrong:disabled:hover { background: var(--bad-bg); border-color: var(--bad-border); }
 .practice-save-status { margin: 4px 0 12px; font-size: .82rem; color: var(--dim); overflow-wrap: anywhere; }
+
+/* Narrow screens: use natural panel heights and comfortable touch targets. */
+@media (max-width: 768px) {
+    .results-panel, .details-panel { flex: 0 1 auto; width: 100%; }
+    .category-filter .filter-btn, .category-filter .bank-select { min-height: 44px; }
+    .category-filter .toggle-view-btn { width: 44px; height: 44px; flex: 0 0 44px; }
+    .category-filter .mode-toggle-btn { min-height: 44px; }
+    .backup-actions .p-btn, .offline-controls .p-btn, .practice-toggles .p-btn { min-height: 44px; }
+}
